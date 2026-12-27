@@ -481,6 +481,29 @@ final class VelaCoreTests: XCTestCase {
         XCTAssertEqual((dict["options"] as? [String: String])?["thought_level"], "high")
     }
 
+    func testTranscriptionLanguageFieldMatchesModel() throws {
+        let wav = WAVEncoder.encodePCM16Mono(samples: [0, 1, -1])
+        let cases: [(OpenAIAudioClient, VoiceLanguage, String, String)] = [
+            (OpenAIAudioClient(), .englishUS, "languages[]", "en"),
+            (OpenAIAudioClient(), .englishGB, "languages[]", "en"),
+            (OpenAIAudioClient(), .estonian, "languages[]", "et"),
+            (OpenAIAudioClient(transcriptionModel: "whisper-1"), .estonian, "language", "et")
+        ]
+        for (client, language, field, code) in cases {
+            let request = try client.transcriptionRequest(
+                wavData: wav,
+                apiKey: "stub",
+                settings: VoiceAppSettings(language: language, openAIBaseURL: "https://example.com/v1"),
+                promptHints: ["T3 Code"]
+            )
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            let fields = body.components(separatedBy: "Content-Disposition: form-data; ")
+                .filter { $0.hasPrefix("name=\"language") }
+                .map { $0.components(separatedBy: "\r\n--")[0] }
+            XCTAssertEqual(fields, ["name=\"\(field)\"\r\n\r\n\(code)"], "\(client.transcriptionModel) \(language)")
+        }
+    }
+
     func testWAVEncoderProducesValidRIFFHeader() {
         let samples: [Int16] = [0, 1000, -1000, 32767, -32768]
         let wav = WAVEncoder.encodePCM16Mono(samples: samples, sampleRate: 16_000)

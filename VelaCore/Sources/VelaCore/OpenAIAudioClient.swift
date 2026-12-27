@@ -100,6 +100,29 @@ public final class OpenAIAudioClient: Sendable {
         settings: VoiceAppSettings,
         promptHints: [String] = []
     ) async throws -> String {
+        let request = try transcriptionRequest(
+            wavData: wavData, apiKey: apiKey, settings: settings, promptHints: promptHints
+        )
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw OpenAIAudioError.httpError(status, text.isEmpty ? "Transcription failed" : text)
+        }
+
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = json["text"] as? String else {
+            throw OpenAIAudioError.invalidResponse("Missing 'text' field from \(transcriptionModel)")
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func transcriptionRequest(
+        wavData: Data,
+        apiKey: String,
+        settings: VoiceAppSettings,
+        promptHints: [String]
+    ) throws -> URLRequest {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             throw OpenAIAudioError.missingAPIKey
@@ -122,7 +145,9 @@ public final class OpenAIAudioClient: Sendable {
         }
 
         appendField("model", transcriptionModel)
-        appendField("language", settings.language.isoLanguageCode)
+        // GPT-Transcribe takes an array even for a single language hint.
+        let languageField = transcriptionModel == "gpt-transcribe" ? "languages[]" : "language"
+        appendField(languageField, settings.language.isoLanguageCode)
         appendField("response_format", "json")
 
         let cleanedHints = Array(Set(promptHints.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
@@ -145,19 +170,7 @@ public final class OpenAIAudioClient: Sendable {
         request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            let text = String(data: data, encoding: .utf8) ?? ""
-            throw OpenAIAudioError.httpError(status, text.isEmpty ? "Transcription failed" : text)
-        }
-
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let text = json["text"] as? String else {
-            throw OpenAIAudioError.invalidResponse("Missing 'text' field from \(transcriptionModel)")
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return request
     }
 
     public func synthesizeSpeech(
