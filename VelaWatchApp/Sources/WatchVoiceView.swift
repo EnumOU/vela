@@ -18,6 +18,9 @@ struct WatchVoiceView: View {
         TabView {
             voicePage
             threadPage
+            NavigationStack {
+                List { EnumHelpLinks() }.navigationTitle("Help & feedback")
+            }
         }
         .tabViewStyle(.verticalPage)
         .onAppear {

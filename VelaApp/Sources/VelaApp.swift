@@ -29,6 +29,9 @@ struct VelaApp: App {
                     .environment(\.edition, edition)
             }
             .environment(\.locale, Locale(identifier: controller.connection.settings.language.rawValue))
+            #if os(iOS)
+            .task { await EnumSupportSections.observeTips() }
+            #endif
             .tint(AppTheme.accent)
             .onOpenURL { url in
                 controller.handleDeepLink(url)

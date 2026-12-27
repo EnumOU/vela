@@ -424,6 +424,8 @@ struct SettingsView: View {
             }
         }
 
+        EnumSupportSections()
+
         Section(header: Text("About").foregroundStyle(AppTheme.supportingText)) {
             HStack(spacing: 12) {
                 Image(decorative: "AssistantEmblem")

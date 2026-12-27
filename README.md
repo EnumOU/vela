@@ -11,6 +11,12 @@ Vela brings your [T3 Code](https://github.com/pingdotgg/t3code) workspace to iPh
 - **Routines** run on your T3 Code server. Create a paused schedule, try one run, then decide when it should repeat.
 - **Tasks** collects findings from [routine reports](docs/routine-tasks.md). Open a finding to prepare a new conversation and review the draft before sending it.
 
+## Help and feedback
+
+[Get help](https://enum.ee/support.html?app=vela) · [Send feedback privately](https://enum.ee/feedback.html?app=vela) · [Support our work](https://enum.ee/contribute.html)
+
+You can also send feedback in Settings. Leave out passwords, recovery phrases and other sensitive information.
+
 ## Build and test
 
 Use Xcode 26 or later with Swift 6. The app supports iOS and iPadOS 17 or later. The optional Apple Watch companion requires watchOS 10 or later.

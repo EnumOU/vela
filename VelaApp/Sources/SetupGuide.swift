@@ -26,6 +26,7 @@ struct SetupGuide: View {
                         } else {
                             header
                             connectPrompt
+                            EnumHelpLinks()
                         }
                     }
                     .frame(maxWidth: 520)

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E00000000000000000000003 /* EnumSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000001 /* EnumSupport.swift */; };
+		E00000000000000000000002 /* EnumSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00000000000000000000001 /* EnumSupport.swift */; };
 		A10000010000000000000001 /* VelaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* VelaApp.swift */; };
 		A10000020000000000000001 /* SpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* SpeechEngine.swift */; };
 		A10000030000000000000001 /* OAuthSessionPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* OAuthSessionPresenter.swift */; };
@@ -96,6 +98,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		E00000000000000000000001 /* EnumSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnumSupport.swift; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000001 /* Vela.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vela.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000010000000000000001 /* VelaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VelaApp.swift; sourceTree = "<group>"; };
 		A20000020000000000000001 /* SpeechEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngine.swift; sourceTree = "<group>"; };
@@ -210,6 +213,7 @@
 				A20000050000000000000001 /* VoiceOrbView.swift */,
 				A20000060000000000000001 /* VoiceHomeView.swift */,
 				A20000070000000000000001 /* SettingsView.swift */,
+				E00000000000000000000001 /* EnumSupport.swift */,
 				A20000100000000000000001 /* NotificationManager.swift */,
 				A20000110000000000000001 /* MainTabView.swift */,
 				A200003A0000000000000001 /* SetupGuide.swift */,
@@ -433,6 +437,7 @@
 				A10000050000000000000001 /* VoiceOrbView.swift in Sources */,
 				A10000060000000000000001 /* VoiceHomeView.swift in Sources */,
 				A10000070000000000000001 /* SettingsView.swift in Sources */,
+				E00000000000000000000002 /* EnumSupport.swift in Sources */,
 				A10000100000000000000001 /* NotificationManager.swift in Sources */,
 				A10000110000000000000001 /* MainTabView.swift in Sources */,
 				A100003A0000000000000001 /* SetupGuide.swift in Sources */,
@@ -457,6 +462,7 @@
 				B10000020000000000000001 /* WatchAudioEngine.swift in Sources */,
 				B10000030000000000000001 /* WatchVoiceController.swift in Sources */,
 				B10000040000000000000001 /* WatchVoiceView.swift in Sources */,
+				E00000000000000000000003 /* EnumSupport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
