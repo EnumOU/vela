@@ -1,0 +1,426 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "(code block omitted)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "(code block omitted)" } },
+        "et": { "stringUnit": { "state": "translated", "value": "(koodiplokk vahele jäetud)" } }
+      }
+    },
+    "Invalid T3 Code MCP URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Invalid T3 Code MCP URL." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vigane T3 Code MCP aadress." } }
+      }
+    },
+    "T3 Code MCP HTTP %lld: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "T3 Code MCP HTTP %1$lld: %2$@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "T3 Code MCP HTTP viga %1$lld: %2$@" } }
+      }
+    },
+    "Unauthorized (401). Please reconnect this T3 Code instance in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unauthorized (401). Please reconnect this T3 Code instance in Settings." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Autoriseerimata (401). Ühenda see T3 Code server seadetes uuesti." } }
+      }
+    },
+    "Invalid MCP response: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Invalid MCP response: %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vigane MCP vastus: %@" } }
+      }
+    },
+    "MCP RPC error (%lld): %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "MCP RPC error (%1$lld): %2$@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "MCP RPC viga (%1$lld): %2$@" } }
+      }
+    },
+    "T3 tool error: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "T3 tool error: %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "T3 tööriista viga: %@" } }
+      }
+    },
+    "Invalid T3 Code server URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Invalid T3 Code server URL." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vigane T3 Code serveri aadress." } }
+      }
+    },
+    "OAuth discovery failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OAuth discovery failed: %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "OAuth-i avastamine ebaõnnestus: %@" } }
+      }
+    },
+    "OAuth client registration failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OAuth client registration failed: %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "OAuth-i kliendi registreerimine ebaõnnestus: %@" } }
+      }
+    },
+    "Authorization callback did not include a code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Authorization callback did not include a code." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Autoriseerimise vastus ei sisaldanud koodi." } }
+      }
+    },
+    "OAuth state mismatch.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OAuth state mismatch." } },
+        "et": { "stringUnit": { "state": "translated", "value": "OAuth-i olek ei ühti." } }
+      }
+    },
+    "OAuth token exchange failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OAuth token exchange failed: %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "OAuth-i loa vahetus ebaõnnestus: %@" } }
+      }
+    },
+    "Your session expired. Reconnect this server in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your session expired. Reconnect this server in Settings." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Seanss aegus. Ühenda see server seadetes uuesti." } }
+      }
+    },
+    "Instance is not authorized yet. Connect it in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Instance is not authorized yet. Connect it in Settings." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Server pole veel autoriseeritud. Ühenda see seadetes." } }
+      }
+    },
+    "OpenAI API key is not configured.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OpenAI API key is not configured." } },
+        "et": { "stringUnit": { "state": "translated", "value": "OpenAI API võti pole seadistatud." } }
+      }
+    },
+    "Invalid OpenAI API URL.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Invalid OpenAI API URL." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vigane OpenAI API aadress." } }
+      }
+    },
+    "Refusing to send the OpenAI API key over unencrypted HTTP to a public host. Use HTTPS or a local address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Refusing to send the OpenAI API key over unencrypted HTTP to a public host. Use HTTPS or a local address." } },
+        "et": { "stringUnit": { "state": "translated", "value": "OpenAI API võtit ei saadeta krüpteerimata HTTP kaudu avalikule serverile. Kasuta HTTPS-i või kohalikku aadressi." } }
+      }
+    },
+    "OpenAI HTTP %lld: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "OpenAI HTTP %1$lld: %2$@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "OpenAI HTTP viga %1$lld: %2$@" } }
+      }
+    },
+    "Invalid OpenAI audio response: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Invalid OpenAI audio response: %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vigane OpenAI helivastus: %@" } }
+      }
+    },
+    "Keychain error (OSStatus %lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Keychain error (OSStatus %lld)" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Võtmehoidja viga (OSStatus %lld)" } }
+      }
+    },
+    "Watch envelope data is truncated.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Watch envelope data is truncated." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Kella sõnumi andmed on poolikud." } }
+      }
+    },
+    "Watch envelope header length is invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Watch envelope header length is invalid." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Kella sõnumi päise pikkus on vigane." } }
+      }
+    },
+    "Select at least one day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Select at least one day" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vali vähemalt üks päev" } }
+      }
+    },
+    "Every day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Every day" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Iga päev" } }
+      }
+    },
+    "Weekdays": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Weekdays" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Tööpäeviti" } }
+      }
+    },
+    "Weekends": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Weekends" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Nädalavahetustel" } }
+      }
+    },
+    "Time unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Time unknown" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Kellaaeg teadmata" } }
+      }
+    },
+    "Interval unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Interval unknown" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Intervall teadmata" } }
+      }
+    },
+    "Every %@ seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Every %@ seconds" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Iga %@ sekundi järel" } }
+      }
+    },
+    "Every hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Every hour" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Iga tund" } }
+      }
+    },
+    "Every %lld hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Every %lld hours" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Iga %lld tunni järel" } }
+      }
+    },
+    "Every %lld min": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Every %lld min" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Iga %lld minuti järel" } }
+      }
+    },
+    "One-time": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "One-time" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ühekordne" } }
+      }
+    },
+    "Once · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Once · %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Üks kord · %@" } }
+      }
+    },
+    "Webhook": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Webhook" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Veebikonks" } }
+      }
+    },
+    "Unknown trigger": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unknown trigger" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Käivitaja teadmata" } }
+      }
+    },
+    "No T3 Code instances are configured yet. Open Settings to add your first instance.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No T3 Code instances are configured yet. Open Settings to add your first instance." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ühtegi T3 Code instantsi pole veel lisatud. Ava seaded ja lisa oma esimene server." } }
+      }
+    },
+    "Servers: %@. Active: %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Servers: %1$@. Active: %2$@." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Serverid: %1$@. Aktiivne: %2$@." } }
+      }
+    },
+    "none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "none" } },
+        "et": { "stringUnit": { "state": "translated", "value": "puudub" } }
+      }
+    },
+    "Choose a server in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose a server in Settings." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vali seadetest server." } }
+      }
+    },
+    "Switched to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Switched to %@." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Valisin serveri %@." } }
+      }
+    },
+    "Select a T3 workspace first. I can’t verify its memory or tools.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Select a T3 workspace first. I can’t verify its memory or tools." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vali esmalt T3 tööruum. Ma ei saa selle mälu ega tööriistu kontrollida." } }
+      }
+    },
+    "No recent threads.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No recent threads." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Hiljutisi teemasid pole." } }
+      }
+    },
+    "No routines found.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No routines found." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Rutiine ei leitud." } }
+      }
+    },
+    "I couldn’t confirm the request. Check tool access and activity in the selected workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "I couldn’t confirm the request. Check tool access and activity in the selected workspace." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ma ei saanud päringut kinnitada. Kontrolli valitud tööruumi tööriistade õigusi ja tegevusi." } }
+      }
+    },
+    "Starting a new conversation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Starting a new conversation." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Alustan uut vestlust." } }
+      }
+    },
+    "Open Activity to stop a verified run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open Activity to stop a verified run." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ava töö peatamiseks tegevused." } }
+      }
+    },
+    "Stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Stopped." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Töö peatati." } }
+      }
+    },
+    "Stop requested.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Stop requested." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Peatamist taotleti." } }
+      }
+    },
+    "Stop isn’t confirmed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Stop isn’t confirmed." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Peatamine pole kinnitatud." } }
+      }
+    },
+    "Select the original server first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Select the original server first." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Vali esmalt algne server." } }
+      }
+    },
+    "Reopen the conversation in the selected workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Reopen the conversation in the selected workspace." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ava vestlus valitud tööruumis uuesti." } }
+      }
+    },
+    "I couldn’t verify the new conversation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "I couldn’t verify the new conversation." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ma ei saanud uut vestlust kinnitada." } }
+      }
+    },
+    "Request sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Request sent." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Saadetud." } }
+      }
+    },
+    "That failed. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "That failed. %@" } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ülesanne ebaõnnestus. %@" } }
+      }
+    },
+    "That task failed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "That task failed." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ülesanne ebaõnnestus." } }
+      }
+    },
+    "The agent is waiting for your input.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The agent is waiting for your input." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Agent ootab sinu vastust." } }
+      }
+    },
+    "The task was stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The task was stopped." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Ülesanne peatati." } }
+      }
+    },
+    "Done.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Done." } },
+        "et": { "stringUnit": { "state": "translated", "value": "Valmis." } }
+      }
+    }
+  },
+  "version": "1.0"
+}

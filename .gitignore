@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcresult/
+*.xcworkspace/
+*.xcarchive/
+*.ipa
+*.dSYM
+*.p8
+*.p12
+*.mobileprovision
+*.key
+*.pem
+.env*

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141C24"/>
+      <stop offset="55%" stop-color="#0D131A"/>
+      <stop offset="100%" stop-color="#070A0E"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.5" r="0.34">
+      <stop offset="0%" stop-color="#33D99E" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#249E80" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="medallion" cx="0.36" cy="0.34" r="0.78">
+      <stop offset="0%" stop-color="#24323B"/>
+      <stop offset="62%" stop-color="#121B22"/>
+      <stop offset="100%" stop-color="#0B1015"/>
+    </radialGradient>
+    <linearGradient id="medRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#40E0A6" stop-opacity="0.30"/>
+    </linearGradient>
+    <linearGradient id="orbitGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#2EC78F" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#38DBA3" stop-opacity="0.68"/>
+      <stop offset="82%" stop-color="#5CF2BC" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#C7FFED" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="starBody" x1="0.22" y1="0.12" x2="0.82" y2="0.88">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="56%" stop-color="#F0FCF7"/>
+      <stop offset="100%" stop-color="#C2F0DE"/>
+    </linearGradient>
+    <radialGradient id="beaconHalo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#3DEBA8" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#33D99E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="beaconSphere" cx="0.35" cy="0.32" r="0.72">
+      <stop offset="0%" stop-color="#F2FFFA"/>
+      <stop offset="55%" stop-color="#40E6A8"/>
+      <stop offset="100%" stop-color="#14996E"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Banner Container -->
+  <rect width="960" height="280" rx="24" fill="url(#bg)"/>
+  <rect width="960" height="280" rx="24" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="959" height="279" rx="23.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+  <!-- Original Astrolabe Emblem (zero third-party trademarks) -->
+  <g transform="translate(158, 140)">
+    <circle cx="0" cy="0" r="84" fill="none" stroke="#99E6CC" stroke-opacity="0.09" stroke-width="1"/>
+    <circle cx="0" cy="0" r="64" fill="url(#medallion)" stroke="url(#medRim)" stroke-width="1.5"/>
+
+    <!-- Back orbit arc -->
+    <g transform="rotate(-26)">
+      <path d="M -92 0 A 92 32.5 0 0 1 92 0" fill="none" stroke="url(#orbitGrad)" stroke-width="2.6" stroke-linecap="round"/>
+    </g>
+
+    <!-- Sculpted 4-point compass star -->
+    <g>
+      <path d="M -1.3 -49.5 Q 0 -52 1.3 -49.5 C 6.5 -18.5 18.5 -6.5 49.5 -1.3 Q 52 0 49.5 1.3 C 18.5 6.5 6.5 18.5 1.3 49.5 Q 0 52 -1.3 49.5 C -6.5 18.5 -18.5 6.5 -49.5 1.3 Q -52 0 -49.5 -1.3 C -18.5 -6.5 -6.5 -18.5 -1.3 -49.5 Z" fill="url(#starBody)"/>
+      <path d="M 0 -52 L 52 0 L 0 0 Z" fill="#0A2921" fill-opacity="0.07"/>
+      <path d="M 0 0 L 52 0 L 0 52 Z" fill="#08241C" fill-opacity="0.13"/>
+      <path d="M 0 0 L 0 52 L -52 0 Z" fill="#0A2921" fill-opacity="0.05"/>
+    </g>
+
+    <!-- Front orbit arc -->
+    <g transform="rotate(-26)">
+      <path d="M 92 0 A 92 32.5 0 0 1 -92 0" fill="none" stroke="url(#orbitGrad)" stroke-width="4.6" stroke-linecap="round"/>
+    </g>
+
+    <!-- Orbiting beacon node -->
+    <circle cx="68.8" cy="-49.2" r="18" fill="url(#beaconHalo)"/>
+    <circle cx="68.8" cy="-49.2" r="7.4" fill="url(#beaconSphere)"/>
+  </g>
+
+  <!-- Typography -->
+  <g transform="translate(298, 108)" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">
+    <text x="0" y="0" fill="#FFFFFF" font-size="44" font-weight="700" letter-spacing="-0.8">Vela</text>
+    <text x="0" y="38" fill="#B8C4D4" font-size="20" font-weight="400">Personal AI companion, routines &amp; voice for T3 Code</text>
+    <g transform="translate(0, 62)">
+      <rect x="0" y="0" width="114" height="28" rx="14" fill="#33D99E" fill-opacity="0.14" stroke="#33D99E" stroke-opacity="0.34"/>
+      <text x="57" y="18.5" text-anchor="middle" fill="#6BEBC0" font-size="12.5" font-weight="600">Feed &amp; Chat</text>
+
+      <rect x="126" y="0" width="102" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.16"/>
+      <text x="177" y="18.5" text-anchor="middle" fill="#CBD5E1" font-size="12.5" font-weight="500">Routines</text>
+
+      <rect x="240" y="0" width="116" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.16"/>
+      <text x="298" y="18.5" text-anchor="middle" fill="#CBD5E1" font-size="12.5" font-weight="500">Voice Mode</text>
+
+      <rect x="368" y="0" width="172" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.14"/>
+      <text x="454" y="18.5" text-anchor="middle" fill="#94A3B8" font-size="12.5" font-weight="500">Unofficial · iOS 17+</text>
+    </g>
+  </g>
+</svg>

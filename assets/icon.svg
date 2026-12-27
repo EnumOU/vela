@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0.18" y1="0" x2="0.82" y2="1">
+      <stop offset="0%" stop-color="#19222B"/>
+      <stop offset="55%" stop-color="#0E141B"/>
+      <stop offset="100%" stop-color="#080B0F"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="0.5" cy="0.48" r="0.46">
+      <stop offset="0%" stop-color="#33D99E" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#249E80" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="medallion" cx="0.36" cy="0.34" r="0.78">
+      <stop offset="0%" stop-color="#24323B"/>
+      <stop offset="62%" stop-color="#121B22"/>
+      <stop offset="100%" stop-color="#0B1015"/>
+    </radialGradient>
+    <linearGradient id="medRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#40E0A6" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="orbitGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#2EC78F" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#38DBA3" stop-opacity="0.68"/>
+      <stop offset="82%" stop-color="#5CF2BC" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#C7FFED" stop-opacity="1"/>
+    </linearGradient>
+    <linearGradient id="starBody" x1="0.22" y1="0.12" x2="0.82" y2="0.88">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="56%" stop-color="#F0FCF7"/>
+      <stop offset="100%" stop-color="#C2F0DE"/>
+    </linearGradient>
+    <radialGradient id="beaconHalo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#3DEBA8" stop-opacity="0.56"/>
+      <stop offset="100%" stop-color="#33D99E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="beaconSphere" cx="0.35" cy="0.32" r="0.72">
+      <stop offset="0%" stop-color="#F2FFFA"/>
+      <stop offset="55%" stop-color="#40E6A8"/>
+      <stop offset="100%" stop-color="#14996E"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <rect width="128" height="128" rx="28" fill="url(#ambient)"/>
+
+  <!-- Subtle precision instrument ring -->
+  <circle cx="64" cy="64" r="44.8" fill="none" stroke="#99E6CC" stroke-opacity="0.09" stroke-width="0.6"/>
+
+  <!-- Frosted dark medallion -->
+  <circle cx="64" cy="64" r="33.8" fill="url(#medallion)" stroke="url(#medRim)" stroke-width="0.9"/>
+
+  <!-- Back half of tilted orbital ring -->
+  <g transform="translate(64,64) rotate(-26)">
+    <path d="M -48.2 0 A 48.2 17 0 0 1 48.2 0" fill="none" stroke="url(#orbitGrad)" stroke-width="1.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Sculpted 4-point compass star -->
+  <g>
+    <path d="M 63.3 38.2 Q 64 37 64.7 38.2 C 67.4 54.5 73.5 60.6 89.8 63.3 Q 91 64 89.8 64.7 C 73.5 67.4 67.4 73.5 64.7 89.8 Q 64 91 63.3 89.8 C 60.6 73.5 54.5 67.4 38.2 64.7 Q 37 64 38.2 63.3 C 54.5 60.6 60.6 54.5 63.3 38.2 Z" fill="url(#starBody)"/>
+    <!-- Subtle horology bevel facets -->
+    <path d="M 64 37 L 91 64 L 64 64 Z" fill="#0A2921" fill-opacity="0.07"/>
+    <path d="M 64 64 L 91 64 L 64 91 Z" fill="#08241C" fill-opacity="0.13"/>
+    <path d="M 64 64 L 64 91 L 37 64 Z" fill="#0A2921" fill-opacity="0.05"/>
+  </g>
+
+  <!-- Front half of tilted orbital ring -->
+  <g transform="translate(64,64) rotate(-26)">
+    <path d="M 48.2 0 A 48.2 17 0 0 1 -48.2 0" fill="none" stroke="url(#orbitGrad)" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Orbiting autonomous beacon node -->
+  <circle cx="100.1" cy="38.2" r="9.6" fill="url(#beaconHalo)"/>
+  <circle cx="100.1" cy="38.2" r="3.9" fill="url(#beaconSphere)"/>
+</svg>
