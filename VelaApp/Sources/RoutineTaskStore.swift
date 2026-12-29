@@ -370,11 +370,24 @@ public struct RoutineTaskHistoryCommitOutcome: Equatable, Sendable {
     }
 }
 
+public struct RoutineThreadAutoSettleRecord: Equatable, Hashable, Codable, Sendable {
+    public let runId: String
+    public let ordinal: Int?
+    public let recordedAt: Date
+
+    public init(runId: String, ordinal: Int? = nil, recordedAt: Date) {
+        self.runId = runId
+        self.ordinal = ordinal
+        self.recordedAt = recordedAt
+    }
+}
+
 public struct RoutineTaskScopedState: Equatable, Codable, Sendable {
     public var reducer: RoutineTaskReducerState
     public var cursors: [RoutineTaskBindingKey: T3RoutineHistoryCursor]
     public var outcomes: [RoutineTaskBindingKey: RoutineTaskBindingOutcome]
     public var bindingHints: [RoutineTaskBindingKey: RoutineTaskThreadHint]?
+    public var autoSettledThreads: [String: RoutineThreadAutoSettleRecord]?
     public var historyGaps: [RoutineTaskBindingKey: RoutineTaskPersistedHistoryGap]
     public var pendingLaunches: [RoutineTaskIdentity: RoutineTaskPendingLaunchReceipt]
 
@@ -386,6 +399,7 @@ public struct RoutineTaskScopedState: Equatable, Codable, Sendable {
         cursors: [RoutineTaskBindingKey: T3RoutineHistoryCursor] = [:],
         outcomes: [RoutineTaskBindingKey: RoutineTaskBindingOutcome] = [:],
         bindingHints: [RoutineTaskBindingKey: RoutineTaskThreadHint] = [:],
+        autoSettledThreads: [String: RoutineThreadAutoSettleRecord]? = nil,
         historyGaps: [RoutineTaskBindingKey: RoutineTaskPersistedHistoryGap] = [:],
         pendingLaunches: [RoutineTaskIdentity: RoutineTaskPendingLaunchReceipt] = [:]
     ) {
@@ -393,6 +407,7 @@ public struct RoutineTaskScopedState: Equatable, Codable, Sendable {
         self.cursors = cursors
         self.outcomes = outcomes
         self.bindingHints = bindingHints
+        self.autoSettledThreads = autoSettledThreads
         self.historyGaps = historyGaps
         self.pendingLaunches = pendingLaunches
     }
@@ -451,6 +466,11 @@ public final class RoutineTaskStore {
     private struct InFlightLinkedThreadKey: Hashable {
         let context: RoutineTaskCommitContext
         let threadId: String
+    }
+
+    private struct InFlightAutoSettleKey: Hashable {
+        let context: RoutineTaskCommitContext
+        let boundThreadId: String
     }
 
     private struct InFlightRoutineKey: Hashable {
@@ -521,9 +541,12 @@ public final class RoutineTaskStore {
     @ObservationIgnored private var serverGenerations: [UUID: UInt64] = [:]
     @ObservationIgnored private var inFlightRoutineReads: [InFlightRoutineKey: InFlightRoutineRead] = [:]
     private var inFlightLinkedThreadReads: [InFlightLinkedThreadKey: Task<RoutineTaskLinkedThreadAvailability, Never>] = [:]
+    @ObservationIgnored private var inFlightAutoSettles: Set<InFlightAutoSettleKey> = []
     @ObservationIgnored private var activeThreadSessions: [InFlightThreadKey: ActiveThreadSession] = [:]
     @ObservationIgnored private var scopeSyncState: ScopeSyncState?
     @ObservationIgnored var now: () -> Date = Date.init
+    @ObservationIgnored var canAutoSettleThread: ((UUID, String) -> Bool)?
+    @ObservationIgnored var onThreadAutoSettled: ((UUID, T3ThreadOrganizeReceipt) -> Void)?
 
     public init(
         connection: ConnectionStore,
@@ -621,6 +644,19 @@ public final class RoutineTaskStore {
 
     public func threadHint(for routineId: String, boundThreadId: String) -> RoutineTaskThreadHint? {
         activeState?.bindingHints?[RoutineTaskBindingKey(routineId: routineId, boundThreadId: boundThreadId)]
+    }
+
+    public func autoSettledThreadRecord(for boundThreadId: String) -> RoutineThreadAutoSettleRecord? {
+        activeState?.autoSettledThreads?[boundThreadId]
+    }
+
+    func hasBoundThread(_ threadId: String) -> Bool {
+        guard let state = activeState else { return false }
+        if state.autoSettledThreads?[threadId] != nil { return true }
+        if state.cursors.keys.contains(where: { $0.boundThreadId == threadId }) { return true }
+        if state.outcomes.keys.contains(where: { $0.boundThreadId == threadId }) { return true }
+        if state.reducer.routineStates.values.contains(where: { $0.activeBoundThreadId == threadId }) { return true }
+        return false
     }
 
     public func historyGap(for routineId: String, boundThreadId: String) -> RoutineTaskPersistedHistoryGap? {
@@ -940,6 +976,19 @@ public final class RoutineTaskStore {
                 )
                 if execution.storageError != nil || !execution.history.isComplete {
                     anyFailed = true
+                } else if let summary = summaryByThreadId[target.boundThreadId],
+                          let receipt = await autoSettleRoutineThreadIfEligible(
+                              routine: target.routine,
+                              boundThreadId: target.boundThreadId,
+                              summary: summary,
+                              history: execution.history,
+                              context: resolvedContext
+                          ) {
+                    var updatedSummary = summary
+                    updatedSummary.settledState = true
+                    if let settledAt = receipt.settledAt { updatedSummary.settledAt = settledAt }
+                    if let updatedAt = receipt.updatedAt { updatedSummary.updatedAt = updatedAt }
+                    summaryByThreadId[target.boundThreadId] = updatedSummary
                 }
             } catch is CancellationError {
                 break
@@ -1259,10 +1308,158 @@ public final class RoutineTaskStore {
         inFlightRoutineReads.removeValue(forKey: routineKey)
     }
 
+    private func autoSettleRoutineThreadIfEligible(
+        routine: T3ScheduledRoutine,
+        boundThreadId: String,
+        summary: T3ThreadSummary,
+        history: T3RoutineHistoryResult,
+        context: RoutineTaskCommitContext
+    ) async -> T3ThreadOrganizeReceipt? {
+        guard connection.settings.autoSettleRoutineThreads else { return nil }
+        guard isCurrent(context), !Task.isCancelled,
+              let instance = connection.activeInstance,
+              instance.id == context.scope.serverId,
+              connection.isInstanceAuthorized(instance) else {
+            return nil
+        }
+
+        // (a) Active verified workspace, not settled/archived/active/needsAction, status == completed.
+        guard summary.id == boundThreadId,
+              summary.projectId == context.scope.projectId,
+              !summary.settled,
+              !summary.archived,
+              !summary.isActive,
+              !summary.needsAction,
+              summary.status?.lowercased() == "completed",
+              history.threadSettled != true,
+              history.threadArchived != true else {
+            return nil
+        }
+
+        // (b) & (c) Complete read, verified terminal success scheduler run, no newer manual turn.
+        guard history.incompleteRead == nil,
+              let latestTurn = history.latestTurn,
+              latestTurn.isCleanTerminalSuccess,
+              latestTurn.isThreadLatestTurn,
+              summary.latestRunId?.trimmingCharacters(in: .whitespacesAndNewlines) == latestTurn.runId else {
+            return nil
+        }
+        let bindingKey = RoutineTaskBindingKey(routineId: routine.id, boundThreadId: boundThreadId)
+        if let storedOutcome = outcome(for: routine.id, boundThreadId: boundThreadId),
+           storedOutcome.runId == latestTurn.runId,
+           storedOutcome.kind != .extracted && storedOutcome.kind != .proseOnly {
+            return nil
+        }
+
+        // (d) Never fight manual reopen (`unsettle`): only strictly newer verified runId may trigger.
+        if let previous = autoSettledThreadRecord(for: boundThreadId) {
+            if previous.runId == latestTurn.runId {
+                return nil
+            }
+            if let previousOrdinal = previous.ordinal,
+               let nextOrdinal = latestTurn.ordinal,
+               nextOrdinal <= previousOrdinal {
+                return nil
+            }
+        }
+
+        // (e) Do not disrupt active reading, typing, pending sends, or manual organize actions.
+        if let canAutoSettleThread, !canAutoSettleThread(instance.id, boundThreadId) {
+            return nil
+        }
+
+        let inFlightKey = InFlightAutoSettleKey(context: context, boundThreadId: boundThreadId)
+        guard inFlightAutoSettles.insert(inFlightKey).inserted else { return nil }
+        defer { inFlightAutoSettles.remove(inFlightKey) }
+
+        // (f) Idempotent & non-fatal: log failures without failing sync or surfacing noisy alerts.
+        let client = connection.mcpClient(for: instance)
+        do {
+            let receipt = try await client.organizeThreadConfirmed(
+                threadId: boundThreadId,
+                action: .settle,
+                verifyingProjectId: context.scope.projectId
+            )
+            guard isCurrent(context), !Task.isCancelled else { return nil }
+            do {
+                try await recordAutoSettledThread(
+                    boundThreadId: boundThreadId,
+                    runId: latestTurn.runId,
+                    ordinal: latestTurn.ordinal,
+                    updatedAt: receipt.updatedAt,
+                    bindingKey: bindingKey,
+                    context: context
+                )
+            } catch {
+                let ns = error as NSError
+                Log.storage.warning("Auto-settle persistence failed thread=\(boundThreadId, privacy: .private) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
+            }
+            guard isCurrent(context) else { return nil }
+            onThreadAutoSettled?(instance.id, receipt)
+            return receipt
+        } catch is CancellationError {
+            return nil
+        } catch T3OAuthError.sessionExpired {
+            connection.syncAuthState(for: instance.id)
+            return nil
+        } catch {
+            let ns = error as NSError
+            Log.mcp.warning("Auto-settle failed for routine thread=\(boundThreadId, privacy: .private) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
+            return nil
+        }
+    }
+
+    func recordAutoSettledThread(
+        boundThreadId: String,
+        runId: String,
+        ordinal: Int?,
+        updatedAt: String? = nil,
+        bindingKey: RoutineTaskBindingKey? = nil,
+        context: RoutineTaskCommitContext
+    ) async throws {
+        let trimmedThreadId = boundThreadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedRunId = runId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedThreadId.isEmpty, !trimmedRunId.isEmpty else { return }
+        let recordedAt = now()
+        _ = try await commitScopedMutation(context: context) { state in
+            let original = state
+            if state.autoSettledThreads == nil { state.autoSettledThreads = [:] }
+            let existing = state.autoSettledThreads?[trimmedThreadId]
+            let shouldUpdateRecord: Bool = {
+                guard let existing else { return true }
+                if existing.runId == trimmedRunId {
+                    return existing.ordinal == nil && ordinal != nil
+                }
+                if let prevOrd = existing.ordinal, let nextOrd = ordinal, nextOrd < prevOrd {
+                    return false
+                }
+                return true
+            }()
+            if shouldUpdateRecord {
+                state.autoSettledThreads?[trimmedThreadId] = RoutineThreadAutoSettleRecord(
+                    runId: trimmedRunId,
+                    ordinal: ordinal ?? (existing?.runId == trimmedRunId ? existing?.ordinal : nil),
+                    recordedAt: recordedAt
+                )
+            }
+            if let bindingKey,
+               let updatedAt = updatedAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !updatedAt.isEmpty,
+               var hint = state.bindingHints?[bindingKey],
+               hint.latestRunId == trimmedRunId {
+                hint.updatedAt = updatedAt
+                hint.inspectedAt = max(hint.inspectedAt, recordedAt)
+                state.bindingHints?[bindingKey] = hint
+            }
+            return (commit: state != original, result: ())
+        }
+    }
+
     private func clearTransientSyncState(for serverId: UUID? = nil) {
         if let serverId {
             inFlightRoutineReads = inFlightRoutineReads.filter { $0.key.scope.serverId != serverId }
             inFlightLinkedThreadReads = inFlightLinkedThreadReads.filter { $0.key.context.scope.serverId != serverId }
+            inFlightAutoSettles = inFlightAutoSettles.filter { $0.context.scope.serverId != serverId }
             activeThreadSessions = activeThreadSessions.filter { $0.key.context.scope.serverId != serverId }
             if scopeSyncState?.scope.serverId == serverId {
                 scopeSyncState = nil
@@ -1272,6 +1469,7 @@ public final class RoutineTaskStore {
         } else {
             inFlightRoutineReads.removeAll()
             inFlightLinkedThreadReads.removeAll()
+            inFlightAutoSettles.removeAll()
             activeThreadSessions.removeAll()
             scopeSyncState = nil
             lastSyncError = nil

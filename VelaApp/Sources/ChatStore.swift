@@ -139,7 +139,8 @@ public final class ChatStore {
 
     public var attentionThreads: [T3ThreadSummary] {
         let today = todayDailyStreamThread?.id
-        return assistantThreads.filter { $0.needsAttention && $0.id != today }
+        let currentDate = dailyNow()
+        return assistantThreads.filter { $0.needsAttention(at: currentDate) && $0.id != today }
     }
 
     /// The composer only sends a configuration change for an explicit override.
@@ -385,7 +386,10 @@ public final class ChatStore {
             guard sync == syncID else { return }
             await refreshRoutines(silent, true)
             guard sync == syncID else { return }
-            let targets = threads.filter { $0.isTodayDailyStream || $0.needsAttention || threadReplyPreviews[$0.id] != nil }
+            let previewDate = dailyNow()
+            let targets = assistantThreads.filter {
+                $0.isTodayDailyStream || $0.needsAttention(at: previewDate) || threadReplyPreviews[$0.id] != nil
+            }
             for thread in targets where thread.id != activeChatThreadId || activeChatDetail == nil {
                 guard sync == syncID, !Task.isCancelled else { return }
                 let version = (thread.updatedAt ?? thread.latestRunId).map { "\($0):\(thread.status ?? "")" }
@@ -1653,6 +1657,34 @@ public final class ChatStore {
         return isRoutineOutputThread?(instance.id, thread.id) != true
     }
 
+    func isThreadDisruptiveToAutoSettle(_ threadId: String, on serverId: UUID) -> Bool {
+        guard connection.activeInstance?.id == serverId else { return true }
+        if activeChatThreadId == threadId { return true }
+        if organizing.contains(threadId) { return true }
+        let route = ChatRoute(serverID: serverId, destination: .thread(threadId))
+        return hasDraft(route) || pending[route] != nil
+    }
+
+    func applyAutoSettledReceipt(_ receipt: T3ThreadOrganizeReceipt, on serverId: UUID) {
+        guard connection.activeInstance?.id == serverId else { return }
+        func updated(_ row: T3ThreadSummary) -> T3ThreadSummary {
+            guard row.id == receipt.threadId else { return row }
+            var item = row
+            item.settledState = true
+            if let settledAt = receipt.settledAt { item.settledAt = settledAt }
+            if let updatedAt = receipt.updatedAt { item.updatedAt = updatedAt }
+            return item
+        }
+        assistantThreads = assistantThreads.map(updated)
+        searchResults = searchResults.map(updated)
+        selectedSummary = selectedSummary.map(updated)
+        if activeChatDetail?.threadId == receipt.threadId {
+            activeChatDetail?.settled = true
+            if let settledAt = receipt.settledAt { activeChatDetail?.settledAt = settledAt }
+            if let updatedAt = receipt.updatedAt { activeChatDetail?.updatedAt = updatedAt }
+        }
+    }
+
     @discardableResult
     public func organizeThread(_ threadId: String, action: T3ThreadOrganizeAction) async -> T3ThreadOrganizeResult {
         let language = connection.settings.language
@@ -1815,6 +1847,21 @@ public final class ChatStore {
                 chatRoute = nil
             }
             workspaceError = nil
+
+            if (action == .unsettle || action == .markUnread),
+               let context = capturedTaskContext,
+               let routineTasks,
+               let runId = confirmedSummary.latestRunId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !runId.isEmpty,
+               isRoutineOutputThread?(instance.id, trimmedThreadId) == true || routineTasks.hasBoundThread(trimmedThreadId) {
+                try? await routineTasks.recordAutoSettledThread(
+                    boundThreadId: trimmedThreadId,
+                    runId: runId,
+                    ordinal: nil,
+                    context: context
+                )
+                guard isCurrent() else { return .confirmed(confirmedSummary) }
+            }
 
             if isLinked, let context = capturedTaskContext, let routineTasks,
                action != .pin, action != .unpin,

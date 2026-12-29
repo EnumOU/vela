@@ -187,6 +187,10 @@ public struct T3ThreadSummary: Codable, Identifiable, Equatable, Sendable {
         set { archivedState = newValue }
     }
     public var archivedAt: String?
+    /// Explicit snoozed status when reported by the host (`nil` when omitted).
+    public var snoozedState: Bool?
+    /// Optional ISO-8601 timestamp until which the thread is snoozed.
+    public var snoozedUntil: String?
     public var pinned: Bool
     public let itemCount: Int?
     public let latestRunId: String?
@@ -200,6 +204,8 @@ public struct T3ThreadSummary: Codable, Identifiable, Equatable, Sendable {
         case settledAt
         case archivedState = "archived"
         case archivedAt
+        case snoozedState = "snoozed"
+        case snoozedUntil
         case pinned, itemCount, latestRunId, pendingRequestCount, waitingForInput
     }
 
@@ -214,6 +220,8 @@ public struct T3ThreadSummary: Codable, Identifiable, Equatable, Sendable {
         settledAt: String? = nil,
         archived: Bool? = nil,
         archivedAt: String? = nil,
+        snoozed: Bool? = nil,
+        snoozedUntil: String? = nil,
         pinned: Bool = false,
         itemCount: Int? = nil,
         latestRunId: String? = nil,
@@ -230,6 +238,8 @@ public struct T3ThreadSummary: Codable, Identifiable, Equatable, Sendable {
         self.settledAt = settledAt
         self.archivedState = archived
         self.archivedAt = archivedAt
+        self.snoozedState = snoozed
+        self.snoozedUntil = snoozedUntil
         self.pinned = pinned
         self.itemCount = itemCount
         self.latestRunId = latestRunId
@@ -259,13 +269,39 @@ public struct T3ThreadSummary: Codable, Identifiable, Equatable, Sendable {
         return ["completed", "waiting", "idle", "interrupted", "failed", "cancelled"].contains(status)
     }
 
+    /// True when the thread is indefinitely snoozed (`snoozedState == true` without an expired
+    /// `snoozedUntil`) or has a valid ISO-8601 `snoozedUntil` timestamp strictly after `date`.
+    /// Explicitly false when `snoozedState == false` or when `snoozedUntil` is invalid/expired.
+    public func isSnoozed(at date: Date = Date()) -> Bool {
+        if snoozedState == false {
+            return false
+        }
+        if let raw = snoozedUntil?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard case .timestamp(let until) = RoutineTaskDueDate.parse(raw) else {
+                return false
+            }
+            return until > date
+        }
+        return snoozedState == true
+    }
+
+    public var isSnoozed: Bool {
+        isSnoozed(at: Date())
+    }
+
     public var needsAction: Bool {
         !settled && (waitingForInput == true || (pendingRequestCount ?? 0) > 0
             || ["waiting", "failed"].contains(status?.lowercased() ?? ""))
     }
 
+    /// Passive completed threads that are currently snoozed stay out of Needs Attention until the
+    /// snooze expires; threads actively waiting for input or failed still require action unless settled.
+    public func needsAttention(at date: Date = Date()) -> Bool {
+        needsAction || (!settled && !isSnoozed(at: date) && status?.lowercased() == "completed")
+    }
+
     public var needsAttention: Bool {
-        needsAction || (!settled && status?.lowercased() == "completed")
+        needsAttention(at: Date())
     }
 
     public var isDailyStream: Bool {
@@ -623,6 +659,8 @@ public struct T3ThreadDetail: Codable, Equatable, Sendable {
     public var settledAt: String?
     public var archived: Bool?
     public var archivedAt: String?
+    public var snoozed: Bool?
+    public var snoozedUntil: String?
     public var pinned: Bool?
 
     public init(
@@ -641,6 +679,8 @@ public struct T3ThreadDetail: Codable, Equatable, Sendable {
         settledAt: String? = nil,
         archived: Bool? = nil,
         archivedAt: String? = nil,
+        snoozed: Bool? = nil,
+        snoozedUntil: String? = nil,
         pinned: Bool? = nil
     ) {
         self.threadId = threadId
@@ -658,6 +698,8 @@ public struct T3ThreadDetail: Codable, Equatable, Sendable {
         self.settledAt = settledAt
         self.archived = archived
         self.archivedAt = archivedAt
+        self.snoozed = snoozed
+        self.snoozedUntil = snoozedUntil
         self.pinned = pinned
     }
 
@@ -673,6 +715,8 @@ public struct T3ThreadDetail: Codable, Equatable, Sendable {
             settledAt: settledAt,
             archived: archived,
             archivedAt: archivedAt,
+            snoozed: snoozed,
+            snoozedUntil: snoozedUntil,
             pinned: pinned ?? false,
             itemCount: itemCount,
             latestRunId: latestRunId,
@@ -857,6 +901,7 @@ public struct VoiceAppSettings: Codable, Equatable, Sendable {
     public var openAIBaseURL: String
     public var pollIntervalSeconds: Double
     public var defaultModelSelection: T3ModelSelection?
+    public var autoSettleRoutineThreads: Bool
 
     public init(
         language: VoiceLanguage = .englishUS,
@@ -867,7 +912,8 @@ public struct VoiceAppSettings: Codable, Equatable, Sendable {
         openAIVoice: String = OpenAIVoice.cedar.rawValue,
         openAIBaseURL: String = "https://api.openai.com/v1",
         pollIntervalSeconds: Double = 5.0,
-        defaultModelSelection: T3ModelSelection? = nil
+        defaultModelSelection: T3ModelSelection? = nil,
+        autoSettleRoutineThreads: Bool = false
     ) {
         self.language = language
         self.autoStartListening = autoStartListening
@@ -878,6 +924,7 @@ public struct VoiceAppSettings: Codable, Equatable, Sendable {
         self.openAIBaseURL = openAIBaseURL
         self.pollIntervalSeconds = pollIntervalSeconds
         self.defaultModelSelection = defaultModelSelection
+        self.autoSettleRoutineThreads = autoSettleRoutineThreads
     }
 
     public init(from decoder: Decoder) throws {
@@ -891,6 +938,7 @@ public struct VoiceAppSettings: Codable, Equatable, Sendable {
         openAIBaseURL = try c.decodeIfPresent(String.self, forKey: .openAIBaseURL) ?? "https://api.openai.com/v1"
         pollIntervalSeconds = try c.decodeIfPresent(Double.self, forKey: .pollIntervalSeconds) ?? 5.0
         defaultModelSelection = try c.decodeIfPresent(T3ModelSelection.self, forKey: .defaultModelSelection)
+        autoSettleRoutineThreads = try c.decodeIfPresent(Bool.self, forKey: .autoSettleRoutineThreads) ?? false
     }
 }
 

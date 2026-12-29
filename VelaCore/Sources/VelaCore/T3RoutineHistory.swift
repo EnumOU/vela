@@ -138,6 +138,29 @@ public struct T3RoutineRunObservation: Equatable, Identifiable, Sendable {
     }
 }
 
+public struct T3RoutineLatestTurnSummary: Equatable, Sendable {
+    public let runId: String
+    public let ordinal: Int?
+    /// True only when the latest matched scheduler run reached a terminal success status with
+    /// a verified completed assistant reply and no malformed envelope failure.
+    public let isCleanTerminalSuccess: Bool
+    /// True only when no newer local chat turn or higher-ordinal run appeared on the thread
+    /// after the matched scheduler turn.
+    public let isThreadLatestTurn: Bool
+
+    public init(
+        runId: String,
+        ordinal: Int? = nil,
+        isCleanTerminalSuccess: Bool,
+        isThreadLatestTurn: Bool
+    ) {
+        self.runId = runId
+        self.ordinal = ordinal
+        self.isCleanTerminalSuccess = isCleanTerminalSuccess
+        self.isThreadLatestTurn = isThreadLatestTurn
+    }
+}
+
 public struct T3RoutineHistoryResult: Equatable, Sendable {
     public let routineId: String
     public let projectId: String
@@ -156,6 +179,13 @@ public struct T3RoutineHistoryResult: Equatable, Sendable {
     /// Ephemeral recent ordinary reports decoded from the fetched thread pages (newest first).
     /// Remains available even when the cursor is current; never persisted.
     public let recentRuns: [T3RoutineRun]
+    /// Verified state of the routine's latest matched scheduler turn on the thread (nil when
+    /// the history read was incomplete or the latest scheduler run could not be verified).
+    public let latestTurn: T3RoutineLatestTurnSummary?
+    /// Optional settled status echoed by the top `t3_thread_read` page's thread metadata.
+    public let threadSettled: Bool?
+    /// Optional archived status echoed by the top `t3_thread_read` page's thread metadata.
+    public let threadArchived: Bool?
 
     public init(
         routineId: String,
@@ -166,7 +196,10 @@ public struct T3RoutineHistoryResult: Equatable, Sendable {
         latestRunId: String?,
         historyGap: T3RoutineHistoryGap? = nil,
         incompleteRead: T3RoutineHistoryIncompleteReason? = nil,
-        recentRuns: [T3RoutineRun] = []
+        recentRuns: [T3RoutineRun] = [],
+        latestTurn: T3RoutineLatestTurnSummary? = nil,
+        threadSettled: Bool? = nil,
+        threadArchived: Bool? = nil
     ) {
         self.routineId = routineId
         self.projectId = projectId
@@ -177,6 +210,9 @@ public struct T3RoutineHistoryResult: Equatable, Sendable {
         self.historyGap = historyGap
         self.incompleteRead = incompleteRead
         self.recentRuns = recentRuns
+        self.latestTurn = latestTurn
+        self.threadSettled = threadSettled
+        self.threadArchived = threadArchived
     }
 
     public var isComplete: Bool { incompleteRead == nil }
@@ -276,6 +312,23 @@ private struct RoutineHistoryPage: Decodable, Sendable {
         let projectId: String
         let threadId: String
         let runCount: Int?
+        let latestRunId: String?
+        let settled: Bool?
+        let archived: Bool?
+
+        private enum CodingKeys: String, CodingKey {
+            case projectId, threadId, runCount, latestRunId, settled, archived
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            projectId = try c.decode(String.self, forKey: .projectId)
+            threadId = try c.decode(String.self, forKey: .threadId)
+            runCount = try c.decodeIfPresent(Int.self, forKey: .runCount)
+            latestRunId = try? c.decodeIfPresent(String.self, forKey: .latestRunId)
+            settled = try? c.decodeIfPresent(Bool.self, forKey: .settled)
+            archived = try? c.decodeIfPresent(Bool.self, forKey: .archived)
+        }
     }
 
     struct Item: Decodable, Sendable {
@@ -425,6 +478,10 @@ private struct RoutineHistoryReader {
         var currentRunLimit = Self.defaultRunLimit
         var latestPageRunCount = 0
         var threadRunCount: Int?
+        var threadLatestRunId: String?
+        var threadSettled: Bool?
+        var threadArchived: Bool?
+        var maxObservedRunOrdinal: Int?
         var nextBeforePosition: Int?
         var reachedBeginningOfThread = false
         var reachedPageLimit = false
@@ -552,9 +609,22 @@ private struct RoutineHistoryReader {
             if let pageRuns = page.recentRuns {
                 mergeRuns(pageRuns, isTopRefresh: isTopRefresh)
                 latestPageRunCount = pageRuns.count
+                for run in pageRuns {
+                    if let ord = run.ordinal {
+                        maxObservedRunOrdinal = max(maxObservedRunOrdinal ?? ord, ord)
+                    }
+                }
             }
             if requestBefore == nil {
                 threadRunCount = page.thread.runCount
+                if let rawLatest = page.thread.latestRunId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawLatest.isEmpty {
+                    threadLatestRunId = rawLatest
+                } else {
+                    threadLatestRunId = nil
+                }
+                threadSettled = page.thread.settled
+                threadArchived = page.thread.archived
             }
 
             if !isTopRefresh {
@@ -866,6 +936,70 @@ private struct RoutineHistoryReader {
         }
 
         let nextCursor = observations.last?.cursor ?? cursor
+        let latestTurn: T3RoutineLatestTurnSummary? = {
+            guard incompleteRead == nil,
+                  let prompt = latestMatchedPrompt?.item,
+                  receipts[prompt.messageId]?.count == 1,
+                  let runId = latestRunId,
+                  Self.isValidScopeToken(runId),
+                  usersByRun[runId]?.count == 1,
+                  !ambiguousRunIds.contains(runId),
+                  let run = runsById[runId] else {
+                return nil
+            }
+            let normalizedStatus = run.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let answer = sortedItems.filter {
+                $0.type == "assistant_message"
+                    && $0.runId == runId
+                    && $0.isVerified(in: threadId)
+                    && $0.position > prompt.position
+            }.max(by: { $0.position < $1.position })
+            let hasCompletedAnswer = answer?.text?.isEmpty == false
+
+            let latestObservation = observations.last(where: { $0.runId == runId })
+            let observationClean: Bool = {
+                guard let latestObservation else { return true }
+                return !latestObservation.isFailedRun && latestObservation.extractionFailure == nil
+            }()
+            let isCleanTerminalSuccess = Self.terminalSuccessStatuses.contains(normalizedStatus)
+                && hasCompletedAnswer
+                && observationClean
+
+            let threadLatestMatches = threadLatestRunId.map { $0 == runId } ?? true
+            let noHigherOrdinal: Bool = {
+                guard let runOrdinal = run.ordinal, let maxOrdinal = maxObservedRunOrdinal else { return true }
+                return runOrdinal >= maxOrdinal
+            }()
+            let hasLocalActivityAfterTurn = sortedItems.contains { item in
+                guard item.position > prompt.position,
+                      RoutineHistoryPage.isLocal(item, threadId: threadId) else {
+                    return false
+                }
+                let loweredType = item.type.lowercased()
+                let isUserMessage = loweredType == "user_message" || loweredType == "user"
+                let isMessage = isUserMessage
+                    || loweredType == "assistant_message"
+                    || loweredType == "assistant"
+                    || loweredType == "agent_message"
+                    || loweredType == "agent"
+                    || loweredType == "model"
+                if isMessage {
+                    return isUserMessage || item.runId != runId
+                }
+                if let itemRun = item.runId?.trimmingCharacters(in: .whitespacesAndNewlines), !itemRun.isEmpty {
+                    return itemRun != runId
+                }
+                return false
+            }
+
+            return T3RoutineLatestTurnSummary(
+                runId: runId,
+                ordinal: run.ordinal,
+                isCleanTerminalSuccess: isCleanTerminalSuccess,
+                isThreadLatestTurn: threadLatestMatches && noHigherOrdinal && !hasLocalActivityAfterTurn
+            )
+        }()
+
         return T3RoutineHistoryResult(
             routineId: routine.id,
             projectId: projectId,
@@ -875,7 +1009,10 @@ private struct RoutineHistoryReader {
             latestRunId: latestRunId,
             historyGap: historyGap,
             incompleteRead: incompleteRead,
-            recentRuns: buildRecentRuns(from: sortedItems, runsById: runsById, recoveredTexts: recoveredTexts)
+            recentRuns: buildRecentRuns(from: sortedItems, runsById: runsById, recoveredTexts: recoveredTexts),
+            latestTurn: latestTurn,
+            threadSettled: threadSettled,
+            threadArchived: threadArchived
         )
     }
 

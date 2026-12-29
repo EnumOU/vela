@@ -564,6 +564,24 @@ public actor T3MCPClient: T3MCPClientProtocol {
         return (flag ?? (date == nil ? nil : true), date)
     }
 
+    // Unlike settled/archived, a timestamp-only snooze must NOT coerce snoozedState to true
+    // because an expired snoozedUntil timestamp must evaluate as not snoozed.
+    private static func parseSnoozeState(
+        primary: [String: Any]?, fallback: [String: Any]? = nil
+    ) -> (Bool?, String?) {
+        let flags = [primary?["snoozed"], fallback?["snoozed"]].compactMap { $0 }.filter { !($0 is NSNull) }
+        let dates = [primary?["snoozedUntil"], fallback?["snoozedUntil"]].compactMap { $0 }.filter { !($0 is NSNull) }
+        let flag = flags.first.flatMap(strictBool)
+        let date = dates.first.flatMap(nonEmptyString)
+        guard flags.allSatisfy({ strictBool($0) != nil && strictBool($0) == flag }),
+              dates.allSatisfy({ value in
+                  guard let raw = nonEmptyString(value), case .timestamp = RoutineTaskDueDate.parse(raw) else { return false }
+                  return raw == date
+              }),
+              flag != false || date == nil else { return (nil, nil) }
+        return (flag, date)
+    }
+
     // The full T3 thread schema omits an empty pendingBackgroundTasks array.
     // Older, reduced responses without run metadata cannot prove the same thing.
     static func pendingWork(in thread: [String: Any]) -> Int? {
@@ -620,6 +638,7 @@ public actor T3MCPClient: T3MCPClientProtocol {
 
         let (settled, settledAt) = Self.parseState("settled", primary: threadMeta, fallback: dict)
         let (archived, archivedAt) = Self.parseState("archived", primary: threadMeta, fallback: dict)
+        let (snoozed, snoozedUntil) = Self.parseSnoozeState(primary: threadMeta, fallback: dict)
         var detail = T3ThreadDetail(
             threadId: threadId,
             title: title,
@@ -636,6 +655,8 @@ public actor T3MCPClient: T3MCPClientProtocol {
             settledAt: settledAt,
             archived: archived,
             archivedAt: archivedAt,
+            snoozed: snoozed,
+            snoozedUntil: snoozedUntil,
             pinned: threadMeta?["pinned"].flatMap(Self.strictBool) ?? dict["pinned"].flatMap(Self.strictBool)
         )
         detail.hasMore = dict["hasMore"].flatMap(Self.strictBool)
@@ -1239,7 +1260,7 @@ public actor T3MCPClient: T3MCPClientProtocol {
         return .matched(match)
     }
 
-    private static func parseThreadList(_ payload: Any) -> [T3ThreadSummary] {
+    static func parseThreadList(_ payload: Any) -> [T3ThreadSummary] {
         let rawList: [[String: Any]]
         if let arr = payload as? [[String: Any]] {
             rawList = arr
@@ -1259,6 +1280,7 @@ public actor T3MCPClient: T3MCPClientProtocol {
             let title = (item["title"] as? String) ?? id
             let (settled, settledAt) = Self.parseState("settled", primary: item)
             let (archived, archivedAt) = Self.parseState("archived", primary: item)
+            let (snoozed, snoozedUntil) = Self.parseSnoozeState(primary: item)
             return T3ThreadSummary(
                 id: id,
                 title: title,
@@ -1270,6 +1292,8 @@ public actor T3MCPClient: T3MCPClientProtocol {
                 settledAt: settledAt,
                 archived: archived,
                 archivedAt: archivedAt,
+                snoozed: snoozed,
+                snoozedUntil: snoozedUntil,
                 pinned: item["pinned"].flatMap(Self.strictBool) ?? false,
                 itemCount: item["itemCount"].flatMap(Self.strictInt),
                 latestRunId: item["latestRunId"] as? String,

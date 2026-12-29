@@ -12138,6 +12138,40 @@
           }
         }
       }
+    },
+    "Auto-settle routine threads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-settle routine threads"
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Märgi rutiini lõimed automaatselt lõpetatuks"
+          }
+        }
+      }
+    },
+    "Automatically settles a routine’s bound thread after a clean completed run so it stays out of Needs attention. Skips open threads, unsent drafts, manual follow-ups, and reopened threads.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically settles a routine’s bound thread after a clean completed run so it stays out of Needs attention. Skips open threads, unsent drafts, manual follow-ups, and reopened threads."
+          }
+        },
+        "et": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Märgib rutiini seotud lõime pärast edukat käivitust automaatselt lõpetatuks, et see ei jääks jaotisse „Vajab tähelepanu“. Jätab vahele avatud lõimed, saatmata mustandid, käsitsi jätkud ja uuesti avatud lõimed."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

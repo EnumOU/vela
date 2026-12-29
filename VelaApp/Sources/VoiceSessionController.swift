@@ -161,6 +161,14 @@ public final class VoiceSessionController {
             return try await self.loadRoutineRuns(for: routine)
         }
 
+        routineTasks.canAutoSettleThread = { [weak self] serverId, threadId in
+            guard let self else { return false }
+            return !self.chat.isThreadDisruptiveToAutoSettle(threadId, on: serverId)
+        }
+        routineTasks.onThreadAutoSettled = { [weak self] serverId, receipt in
+            self?.chat.applyAutoSettledReceipt(receipt, on: serverId)
+        }
+
         voice.onDeliverQueuedAnnouncement = { [weak self] item in
             self?.enqueueOrDeliverAnnouncement(item)
         }

@@ -5233,6 +5233,559 @@ final class RoutineTaskControllerTests: XCTestCase {
             TasksPresentation.suggestionReasonSummary([.ambiguousMailbox], language: .estonian)
         )
     }
+
+    // MARK: - Auto-Settle Routine Threads & Snooze Awareness
+
+    @MainActor
+    func testAutoSettleDisabledByDefaultAndTriggersOnceWhenEnabledUpdatingChatState() async throws {
+        let h = try makeHarness()
+        let controller = h.controller
+        XCTAssertFalse(controller.connection.settings.autoSettleRoutineThreads)
+
+        var serverSettled = false
+        var serverUpdatedAt = "2026-12-29T07:31:00Z"
+        let routineRow: TaskJSON = [
+            "scheduledTaskId": "r-brief",
+            "projectId": "p",
+            "title": "Morning Brief",
+            "enabled": true,
+            "boundThreadId": "t-brief",
+            "schedule": ["type": "fixed_time", "timeOfDay": "07:30"]
+        ]
+        h.host.scriptedResponder = { tool, args in
+            switch tool {
+            case "t3_project_list":
+                return ["result": ["structuredContent": ["projects": [["id": "p", "title": "Assistant"]]]]]
+            case "list_scheduled_tasks":
+                return ["result": ["structuredContent": ["tasks": [routineRow]]]]
+            case "t3_thread_list":
+                return ["result": ["structuredContent": ["threads": [[
+                    "id": "t-brief",
+                    "title": "Morning Brief",
+                    "status": "completed",
+                    "projectId": "p",
+                    "updatedAt": serverUpdatedAt,
+                    "settled": serverSettled,
+                    "archived": false,
+                    "latestRunId": "run-1"
+                ]]]]]
+            case "t3_thread_read":
+                return ["result": ["structuredContent": [
+                    "thread": [
+                        "threadId": "t-brief",
+                        "projectId": "p",
+                        "latestRunId": "run-1",
+                        "settled": serverSettled
+                    ],
+                    "recentRuns": [[
+                        "runId": "run-1",
+                        "ordinal": 1,
+                        "status": "completed",
+                        "startedAt": "2026-12-29T07:30:00Z",
+                        "completedAt": "2026-12-29T07:31:00Z"
+                    ]],
+                    "items": [
+                        [
+                            "itemId": "u1", "position": 1, "runId": "run-1", "type": "user_message",
+                            "sourceThreadId": "t-brief", "visibility": "local", "status": "completed",
+                            "messageId": "scheduled-task-message:r-brief:1:scheduled", "text": "Brief"
+                        ],
+                        [
+                            "itemId": "a1", "position": 2, "runId": "run-1", "type": "assistant_message",
+                            "sourceThreadId": "t-brief", "visibility": "local", "status": "completed",
+                            "text": "Clean prose briefing with no task envelope."
+                        ]
+                    ]
+                ]]]
+            case "t3_thread_organize":
+                XCTAssertEqual(args["threadId"] as? String, "t-brief")
+                XCTAssertEqual(args["action"] as? String, "settle")
+                serverSettled = true
+                serverUpdatedAt = "2026-12-29T07:31:05Z"
+                return ["result": ["structuredContent": [
+                    "ok": true,
+                    "threadId": "t-brief",
+                    "projectId": "p",
+                    "action": "settle",
+                    "settled": true,
+                    "settledAt": "2026-12-29T07:31:05Z",
+                    "updatedAt": serverUpdatedAt
+                ]]]
+            default:
+                return ["result": ["structuredContent": [:]]]
+            }
+        }
+
+        // Disabled (default): zero organize calls, thread stays unsettled in Needs attention.
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+        XCTAssertEqual(controller.chat.assistantThreads.first?.settled, false)
+        XCTAssertEqual(controller.chat.attentionThreads.map(\.id), ["t-brief"])
+
+        // Enable auto-settle and refresh: triggers exactly once and immediately updates ChatStore cache.
+        var updatedSettings = controller.connection.settings
+        updatedSettings.autoSettleRoutineThreads = true
+        controller.connection.saveSettings(updatedSettings)
+        h.host.clearCalls()
+
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 1)
+        XCTAssertEqual(controller.chat.assistantThreads.first?.settled, true)
+        XCTAssertTrue(controller.chat.attentionThreads.isEmpty)
+        XCTAssertEqual(controller.routineTasks.autoSettledThreadRecord(for: "t-brief")?.runId, "run-1")
+
+        // Subsequent refresh when already settled makes zero organize calls.
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+    }
+
+    @MainActor
+    func testAutoSettleNoOpWhenThreadAlreadySettledByAgent() async throws {
+        let h = try makeHarness()
+        let controller = h.controller
+        var settings = controller.connection.settings
+        settings.autoSettleRoutineThreads = true
+        controller.connection.saveSettings(settings)
+
+        h.host.scriptedResponder = { tool, _ in
+            switch tool {
+            case "t3_project_list":
+                return ["result": ["structuredContent": ["projects": [["id": "p", "title": "Assistant"]]]]]
+            case "list_scheduled_tasks":
+                return ["result": ["structuredContent": ["tasks": [[
+                    "scheduledTaskId": "r-agent",
+                    "projectId": "p",
+                    "title": "Agent Settled",
+                    "enabled": true,
+                    "boundThreadId": "t-agent",
+                    "schedule": ["type": "fixed_time", "timeOfDay": "07:30"]
+                ]]]]]
+            case "t3_thread_list":
+                return ["result": ["structuredContent": ["threads": [[
+                    "id": "t-agent",
+                    "title": "Agent Settled",
+                    "status": "completed",
+                    "projectId": "p",
+                    "updatedAt": "2026-12-29T07:31:00Z",
+                    "settled": true,
+                    "settledAt": "2026-12-29T07:31:00Z",
+                    "latestRunId": "run-1"
+                ]]]]]
+            case "t3_thread_read":
+                return ["result": ["structuredContent": [
+                    "thread": ["threadId": "t-agent", "projectId": "p", "latestRunId": "run-1", "settled": true],
+                    "recentRuns": [["runId": "run-1", "ordinal": 1, "status": "completed"]],
+                    "items": [
+                        [
+                            "itemId": "u1", "position": 1, "runId": "run-1", "type": "user_message",
+                            "sourceThreadId": "t-agent", "visibility": "local", "status": "completed",
+                            "messageId": "scheduled-task-message:r-agent:1:scheduled", "text": "Run"
+                        ],
+                        [
+                            "itemId": "a1", "position": 2, "runId": "run-1", "type": "assistant_message",
+                            "sourceThreadId": "t-agent", "visibility": "local", "status": "completed",
+                            "text": "Done and settled by agent."
+                        ]
+                    ]
+                ]]]
+            default:
+                return ["result": ["structuredContent": [:]]]
+            }
+        }
+
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+    }
+
+    @MainActor
+    func testAutoSettleRespectsManualReopenForSameRunPersistsAcrossReloadReTriggersOnNewerRunAndClearsOnReset() async throws {
+        let h = try makeHarness()
+        let controller = h.controller
+        var settings = controller.connection.settings
+        settings.autoSettleRoutineThreads = true
+        controller.connection.saveSettings(settings)
+
+        var serverSettled = false
+        var latestRun = "run-1"
+        var latestOrdinal = 1
+        var updatedAt = "2026-12-29T07:31:00Z"
+        var runs: [TaskJSON] = [["runId": "run-1", "ordinal": 1, "status": "completed"]]
+        var items: [TaskJSON] = [
+            [
+                "itemId": "u1", "position": 1, "runId": "run-1", "type": "user_message",
+                "sourceThreadId": "t-reopen", "visibility": "local", "status": "completed",
+                "messageId": "scheduled-task-message:r-reopen:1:scheduled", "text": "Run 1"
+            ],
+            [
+                "itemId": "a1", "position": 2, "runId": "run-1", "type": "assistant_message",
+                "sourceThreadId": "t-reopen", "visibility": "local", "status": "completed",
+                "text": "First report."
+            ]
+        ]
+
+        h.host.scriptedResponder = { tool, args in
+            switch tool {
+            case "t3_project_list":
+                return ["result": ["structuredContent": ["projects": [["id": "p", "title": "Assistant"]]]]]
+            case "list_scheduled_tasks":
+                return ["result": ["structuredContent": ["tasks": [[
+                    "scheduledTaskId": "r-reopen",
+                    "projectId": "p",
+                    "title": "Daily Check",
+                    "enabled": true,
+                    "boundThreadId": "t-reopen",
+                    "schedule": ["type": "fixed_time", "timeOfDay": "07:30"]
+                ]]]]]
+            case "t3_thread_list":
+                return ["result": ["structuredContent": ["threads": [[
+                    "id": "t-reopen",
+                    "title": "Daily Check",
+                    "status": "completed",
+                    "projectId": "p",
+                    "updatedAt": updatedAt,
+                    "settled": serverSettled,
+                    "latestRunId": latestRun
+                ]]]]]
+            case "t3_thread_read":
+                return ["result": ["structuredContent": [
+                    "thread": ["threadId": "t-reopen", "projectId": "p", "latestRunId": latestRun, "settled": serverSettled],
+                    "recentRuns": runs,
+                    "items": items
+                ]]]
+            case "t3_thread_organize":
+                let action = args["action"] as? String ?? ""
+                if action == "settle" {
+                    serverSettled = true
+                    updatedAt = "2026-12-29T07:31:10Z"
+                    return ["result": ["structuredContent": [
+                        "ok": true, "threadId": "t-reopen", "projectId": "p",
+                        "action": "settle", "settled": true,
+                        "settledAt": updatedAt, "updatedAt": updatedAt
+                    ]]]
+                } else if action == "unsettle" {
+                    serverSettled = false
+                    updatedAt = "2026-12-29T07:32:00Z"
+                    return ["result": ["structuredContent": [
+                        "ok": true, "threadId": "t-reopen", "projectId": "p",
+                        "action": "unsettle", "settled": false, "updatedAt": updatedAt
+                    ]]]
+                }
+                return ["result": ["structuredContent": [:]]]
+            default:
+                return ["result": ["structuredContent": [:]]]
+            }
+        }
+
+        // First clean run auto-settles t-reopen.
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.recordedCalls.filter { $0.tool == "t3_thread_organize" && $0.args["action"] as? String == "settle" }.count, 1)
+        XCTAssertEqual(controller.chat.assistantThreads.first?.settled, true)
+
+        // User manually reopens (unsettles) t-reopen. Vela must NOT fight the reopen.
+        h.host.clearCalls()
+        let reopenResult = await controller.chat.organizeThread("t-reopen", action: .unsettle)
+        XCTAssertTrue(reopenResult.isConfirmed)
+        XCTAssertEqual(controller.chat.assistantThreads.first?.settled, false)
+        XCTAssertEqual(h.host.recordedCalls.filter { $0.tool == "t3_thread_organize" && $0.args["action"] as? String == "settle" }.count, 0)
+
+        // Reload controller from persisted storage: auto-settled run memory survives restart and still does not re-settle run-1.
+        let reloaded = h.reinstantiate()
+        reloaded.connection.assistantProjectId = "p"
+        XCTAssertEqual(reloaded.routineTasks.autoSettledThreadRecord(for: "t-reopen")?.runId, "run-1")
+        h.host.clearCalls()
+        await reloaded.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+        XCTAssertEqual(reloaded.chat.assistantThreads.first?.settled, false)
+
+        // Strictly newer scheduler run (run-2) arrives -> auto-settle triggers again!
+        latestRun = "run-2"
+        latestOrdinal = 2
+        updatedAt = "2026-12-30T07:31:00Z"
+        runs.append(["runId": "run-2", "ordinal": latestOrdinal, "status": "completed"])
+        items.append(contentsOf: [
+            [
+                "itemId": "u2", "position": 3, "runId": "run-2", "type": "user_message",
+                "sourceThreadId": "t-reopen", "visibility": "local", "status": "completed",
+                "messageId": "scheduled-task-message:r-reopen:2:scheduled", "text": "Run 2"
+            ],
+            [
+                "itemId": "a2", "position": 4, "runId": "run-2", "type": "assistant_message",
+                "sourceThreadId": "t-reopen", "visibility": "local", "status": "completed",
+                "text": "Second report."
+            ]
+        ])
+        h.host.clearCalls()
+        await reloaded.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.recordedCalls.filter { $0.tool == "t3_thread_organize" && $0.args["action"] as? String == "settle" }.count, 1)
+        XCTAssertEqual(reloaded.chat.assistantThreads.first?.settled, true)
+        XCTAssertEqual(reloaded.routineTasks.autoSettledThreadRecord(for: "t-reopen")?.runId, "run-2")
+
+        // Reset clears persisted auto-settled run memory and resets setting to false.
+        reloaded.resetLocalState()
+        await reloaded.waitForPendingReset()
+        XCTAssertNil(reloaded.routineTasks.autoSettledThreadRecord(for: "t-reopen"))
+        XCTAssertFalse(reloaded.connection.settings.autoSettleRoutineThreads)
+    }
+
+    @MainActor
+    func testAutoSettleSkipsManualFollowUpBadTurnsOpenChatDraftsAndHandlesFailuresNonFatally() async throws {
+        let h = try makeHarness()
+        let controller = h.controller
+        var settings = controller.connection.settings
+        settings.autoSettleRoutineThreads = true
+        controller.connection.saveSettings(settings)
+
+        struct Scenario {
+            var threadStatus: String = "completed"
+            var summaryLatestRunId: String? = "run-1"
+            var waitingForInput: Bool = false
+            var runs: [TaskJSON]
+            var items: [TaskJSON]
+            var organizeFails: Bool = false
+        }
+
+        let baseRun: TaskJSON = ["runId": "run-1", "ordinal": 1, "status": "completed"]
+        let baseItems: [TaskJSON] = [
+            [
+                "itemId": "u1", "position": 1, "runId": "run-1", "type": "user_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "messageId": "scheduled-task-message:r-guard:1:scheduled", "text": "Run"
+            ],
+            [
+                "itemId": "a1", "position": 2, "runId": "run-1", "type": "assistant_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "text": "Clean report."
+            ]
+        ]
+
+        var scenario = Scenario(runs: [baseRun], items: baseItems)
+
+        h.host.scriptedResponder = { tool, _ in
+            switch tool {
+            case "t3_project_list":
+                return ["result": ["structuredContent": ["projects": [["id": "p", "title": "Assistant"]]]]]
+            case "list_scheduled_tasks":
+                return ["result": ["structuredContent": ["tasks": [[
+                    "scheduledTaskId": "r-guard",
+                    "projectId": "p",
+                    "title": "Guarded Routine",
+                    "enabled": true,
+                    "boundThreadId": "t-guard",
+                    "schedule": ["type": "fixed_time", "timeOfDay": "07:30"]
+                ]]]]]
+            case "t3_thread_list":
+                var row: TaskJSON = [
+                    "id": "t-guard",
+                    "title": "Guarded Routine",
+                    "status": scenario.threadStatus,
+                    "projectId": "p",
+                    "updatedAt": "2026-12-29T07:31:00Z",
+                    "settled": false,
+                    "waitingForInput": scenario.waitingForInput
+                ]
+                if let latest = scenario.summaryLatestRunId { row["latestRunId"] = latest }
+                return ["result": ["structuredContent": ["threads": [row]]]]
+            case "t3_thread_read":
+                return ["result": ["structuredContent": [
+                    "thread": ["threadId": "t-guard", "projectId": "p"],
+                    "recentRuns": scenario.runs,
+                    "items": scenario.items
+                ]]]
+            case "t3_thread_organize":
+                if scenario.organizeFails {
+                    return ["result": ["isError": true, "content": [["type": "text", "text": "Permission denied"]]]]
+                }
+                return ["result": ["structuredContent": [
+                    "ok": true, "threadId": "t-guard", "projectId": "p",
+                    "action": "settle", "settled": true, "updatedAt": "2026-12-29T07:31:05Z"
+                ]]]
+            default:
+                return ["result": ["structuredContent": [:]]]
+            }
+        }
+
+        // 1. Skips when bound thread is open in Chat.
+        controller.chat.openThreadInChat("t-guard")
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+        controller.chat.chatRoute = nil
+
+        // 2. Skips when bound thread has an unsent draft or pending send.
+        let route = ChatRoute(serverID: h.server.id, destination: .thread("t-guard"))
+        controller.chat.drafts[route] = "Draft follow-up"
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+        controller.chat.drafts[route] = nil
+
+        controller.chat.pending[route] = PendingSend(text: "Pending follow-up", model: nil, destination: .thread("t-guard"))
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+        controller.chat.pending[route] = nil
+
+        // 3. Skips when manual user follow-up exists after the routine run (even if summary.latestRunId lags).
+        scenario.summaryLatestRunId = "run-1"
+        scenario.runs = [
+            baseRun,
+            ["runId": "run-manual-2", "ordinal": 2, "status": "completed"]
+        ]
+        scenario.items = baseItems + [
+            [
+                "itemId": "u-man", "position": 3, "runId": "run-manual-2", "type": "user_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "messageId": "chat-manual-1", "text": "Can you check one more thing?"
+            ],
+            [
+                "itemId": "a-man", "position": 4, "runId": "run-manual-2", "type": "assistant_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "text": "Sure!"
+            ]
+        ]
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+
+        scenario.summaryLatestRunId = "run-manual-2"
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+
+        // 4. Skips on failed, waiting, running, malformed, and incomplete routine turns.
+        var nextOrd = 3
+        var nextPos = 5
+        for badStatus in ["failed", "waiting", "running"] {
+            let runId = "run-\(badStatus)"
+            scenario.threadStatus = badStatus
+            scenario.summaryLatestRunId = runId
+            scenario.waitingForInput = badStatus == "waiting"
+            scenario.runs = [baseRun, ["runId": runId, "ordinal": nextOrd, "status": badStatus]]
+            scenario.items = baseItems + [[
+                "itemId": "u-\(badStatus)", "position": nextPos, "runId": runId, "type": "user_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "messageId": "scheduled-task-message:r-guard:\(nextOrd):scheduled", "text": "Run"
+            ]]
+            h.host.clearCalls()
+            await controller.refreshWorkspace(silent: false)
+            XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0, "Should skip \(badStatus)")
+            // Advance cursor history if failed run was committed (failed is terminal).
+            if badStatus == "failed" {
+                nextOrd += 1
+                nextPos += 1
+            }
+        }
+
+        // Preserve latest committed cursor ("run-failed") in history for subsequent turns.
+        let failedRun: TaskJSON = ["runId": "run-failed", "ordinal": 3, "status": "failed"]
+        let failedPrompt: TaskJSON = [
+            "itemId": "u-failed", "position": 5, "runId": "run-failed", "type": "user_message",
+            "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+            "messageId": "scheduled-task-message:r-guard:3:scheduled", "text": "Run"
+        ]
+
+        // 5. Skips on incomplete assistant reply (missing assistant message for completed run).
+        scenario = Scenario(
+            threadStatus: "completed",
+            summaryLatestRunId: "run-incomplete",
+            runs: [baseRun, failedRun, ["runId": "run-incomplete", "ordinal": 4, "status": "completed"]],
+            items: baseItems + [failedPrompt, [
+                "itemId": "u-inc", "position": 6, "runId": "run-incomplete", "type": "user_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "messageId": "scheduled-task-message:r-guard:4:scheduled", "text": "Run"
+            ]]
+        )
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+
+        // 6. Skips on malformed vela-tasks block.
+        let malformedRun: TaskJSON = ["runId": "run-malformed", "ordinal": 5, "status": "completed"]
+        let malformedItems: [TaskJSON] = [
+            [
+                "itemId": "u-mal", "position": 7, "runId": "run-malformed", "type": "user_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "messageId": "scheduled-task-message:r-guard:5:scheduled", "text": "Run"
+            ],
+            [
+                "itemId": "a-mal", "position": 8, "runId": "run-malformed", "type": "assistant_message",
+                "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                "text": "Report.\n\n```vela-tasks\n{invalid json\n```"
+            ]
+        ]
+        scenario = Scenario(
+            threadStatus: "completed",
+            summaryLatestRunId: "run-malformed",
+            runs: [baseRun, failedRun, malformedRun],
+            items: baseItems + [failedPrompt] + malformedItems
+        )
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 0)
+
+        // 7. Non-fatal organize failure does not fail routine sync or set noisy alerts.
+        scenario = Scenario(
+            threadStatus: "completed",
+            summaryLatestRunId: "run-clean-err",
+            runs: [baseRun, failedRun, malformedRun, ["runId": "run-clean-err", "ordinal": 6, "status": "completed"]],
+            items: baseItems + [failedPrompt] + malformedItems + [
+                [
+                    "itemId": "u-err", "position": 9, "runId": "run-clean-err", "type": "user_message",
+                    "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                    "messageId": "scheduled-task-message:r-guard:6:scheduled", "text": "Run"
+                ],
+                [
+                    "itemId": "a-err", "position": 10, "runId": "run-clean-err", "type": "assistant_message",
+                    "sourceThreadId": "t-guard", "visibility": "local", "status": "completed",
+                    "text": "Clean summary."
+                ]
+            ],
+            organizeFails: true
+        )
+        h.host.clearCalls()
+        await controller.refreshWorkspace(silent: false)
+        XCTAssertEqual(h.host.calls.filter { $0 == "t3_thread_organize" }.count, 1)
+        XCTAssertNil(controller.chat.workspaceError)
+        XCTAssertNil(controller.routineTasks.lastSyncError)
+        XCTAssertEqual(controller.chat.assistantThreads.first?.settled, false)
+    }
+
+    @MainActor
+    func testSnoozedCompletedThreadsStayOutOfAttentionFeedButRemainSearchable() throws {
+        let h = try makeHarness()
+        let chat = h.controller.chat
+        let fixedNow = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-29T12:00:00Z"))
+        chat.dailyNow = { fixedNow }
+
+        let activeCompleted = T3ThreadSummary(
+            id: "thr-active",
+            title: "Active Review",
+            status: "completed",
+            projectId: "p",
+            settled: false
+        )
+        let snoozedCompleted = T3ThreadSummary(
+            id: "thr-snoozed",
+            title: "Deferred Proposal",
+            status: "completed",
+            projectId: "p",
+            settled: false,
+            snoozedUntil: "2026-12-30T09:00:00Z"
+        )
+        let expiredSnooze = T3ThreadSummary(
+            id: "thr-expired",
+            title: "Woken Follow-Up",
+            status: "completed",
+            projectId: "p",
+            settled: false,
+            snoozedUntil: "2026-12-29T10:00:00Z"
+        )
+        chat.assistantThreads = [activeCompleted, snoozedCompleted, expiredSnooze]
+
+        XCTAssertEqual(chat.attentionThreads.map(\.id), ["thr-active", "thr-expired"])
+        let searchSnapshot = chat.searchSnapshot(for: "Deferred")
+        XCTAssertEqual(searchSnapshot.threads.map(\.id), ["thr-snoozed"])
+    }
 }
 
 // MARK: - Test Doubles

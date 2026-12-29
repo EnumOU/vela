@@ -1169,6 +1169,82 @@ final class T3RoutineHistoryTests: XCTestCase {
         XCTAssertEqual(currentA.recentRuns.first?.report, reportA)
     }
 
+    func testLatestTurnDetectsCleanRunVsManualFollowUpAndFailures() async throws {
+        // 1. Clean prose-only latest turn with no subsequent local messages.
+        let (cleanClient, cleanCleanup, _) = try makeTransportClient { _ in
+            Self.pagePayload(
+                items: [
+                    Self.promptItem(run: "run-1", pos: 1, seq: 1, trigger: "scheduled"),
+                    Self.assistantItem(run: "run-1", pos: 2, itemId: "a1", text: "Everything is quiet.")
+                ],
+                runs: [Self.runMeta("run-1", ordinal: 1, status: "completed")]
+            )
+        }
+        defer { cleanCleanup() }
+        let cleanResult = try await cleanClient.readRoutineHistory(for: routine)
+        XCTAssertEqual(
+            cleanResult.latestTurn,
+            T3RoutineLatestTurnSummary(runId: "run-1", ordinal: 1, isCleanTerminalSuccess: true, isThreadLatestTurn: true)
+        )
+
+        // 2. Manual follow-up turn after scheduler run marks isThreadLatestTurn = false.
+        let (manualClient, manualCleanup, _) = try makeTransportClient { _ in
+            Self.pagePayload(
+                items: [
+                    Self.promptItem(run: "run-1", pos: 1, seq: 1, trigger: "scheduled"),
+                    Self.assistantItem(run: "run-1", pos: 2, itemId: "a1", text: "Report"),
+                    Self.chatPromptItem(run: "run-2", pos: 3, text: "Tell me more"),
+                    Self.assistantItem(run: "run-2", pos: 4, itemId: "a2", text: "Details")
+                ],
+                runs: [
+                    Self.runMeta("run-1", ordinal: 1, status: "completed"),
+                    Self.runMeta("run-2", ordinal: 2, status: "completed")
+                ]
+            )
+        }
+        defer { manualCleanup() }
+        let manualResult = try await manualClient.readRoutineHistory(for: routine)
+        XCTAssertEqual(manualResult.latestTurn?.runId, "run-1")
+        XCTAssertEqual(manualResult.latestTurn?.isCleanTerminalSuccess, true)
+        XCTAssertEqual(manualResult.latestTurn?.isThreadLatestTurn, false)
+
+        // 3. Queued manual user message without a runId after the scheduler turn also blocks.
+        let (queuedClient, queuedCleanup, _) = try makeTransportClient { _ in
+            Self.pagePayload(
+                items: [
+                    Self.promptItem(run: "run-1", pos: 1, seq: 1, trigger: "scheduled"),
+                    Self.assistantItem(run: "run-1", pos: 2, itemId: "a1", text: "Report"),
+                    [
+                        "itemId": "c-queued-3",
+                        "position": 3,
+                        "type": "user_message",
+                        "status": "completed",
+                        "sourceThreadId": "checks",
+                        "visibility": "local",
+                        "messageId": "chat-queued",
+                        "text": "Wait a moment"
+                    ]
+                ],
+                runs: [Self.runMeta("run-1", ordinal: 1, status: "completed")]
+            )
+        }
+        defer { queuedCleanup() }
+        let queuedResult = try await queuedClient.readRoutineHistory(for: routine)
+        XCTAssertEqual(queuedResult.latestTurn?.isThreadLatestTurn, false)
+
+        // 4. Failed latest scheduler run marks isCleanTerminalSuccess = false.
+        let (failedClient, failedCleanup, _) = try makeTransportClient { _ in
+            Self.pagePayload(
+                items: [Self.promptItem(run: "run-3", pos: 1, seq: 3, trigger: "scheduled")],
+                runs: [Self.runMeta("run-3", ordinal: 3, status: "failed")]
+            )
+        }
+        defer { failedCleanup() }
+        let failedResult = try await failedClient.readRoutineHistory(for: routine)
+        XCTAssertEqual(failedResult.latestTurn?.runId, "run-3")
+        XCTAssertEqual(failedResult.latestTurn?.isCleanTerminalSuccess, false)
+    }
+
     // MARK: - Helpers & MCP Transport Fixture
 
     private func read(_ items: [[String: Any]], _ runs: [[String: String]], project: String = "project",

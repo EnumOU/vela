@@ -595,6 +595,170 @@ final class VelaCoreTests: XCTestCase {
         XCTAssertEqual(decoded.openAIVoice, "nova")
         XCTAssertEqual(decoded.openAIBaseURL, "https://api.example.invalid/v1")
         XCTAssertEqual(decoded.pollIntervalSeconds, 4.0)
+        XCTAssertEqual(decoded.autoSettleRoutineThreads, false)
+
+        var updated = decoded
+        updated.autoSettleRoutineThreads = true
+        let encoded = try JSONEncoder().encode(updated)
+        let roundTripped = try JSONDecoder().decode(VoiceAppSettings.self, from: encoded)
+        XCTAssertEqual(roundTripped.autoSettleRoutineThreads, true)
+    }
+
+    func testThreadSnoozeParsingAndNeedsAttention() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-29T12:00:00Z"))
+
+        let listPayload: [String: Any] = [
+            "threads": [
+                [
+                    "id": "thr-future-snooze",
+                    "title": "Snoozed until tomorrow",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozedUntil": "2026-12-30T12:00:00Z"
+                ],
+                [
+                    "id": "thr-expired-snooze",
+                    "title": "Expired snooze",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozed": true,
+                    "snoozedUntil": "2026-12-29T11:59:59Z"
+                ],
+                [
+                    "id": "thr-exact-boundary",
+                    "title": "Exact expiry boundary",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozedUntil": "2026-12-29T12:00:00Z"
+                ],
+                [
+                    "id": "thr-indefinite-snooze",
+                    "title": "Indefinite snooze",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozed": true,
+                    "snoozedUntil": NSNull()
+                ],
+                [
+                    "id": "thr-explicit-false",
+                    "title": "Explicitly unsnoozed",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozed": false
+                ],
+                [
+                    "id": "thr-contradictory",
+                    "title": "Contradictory snooze metadata",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozed": false,
+                    "snoozedUntil": "2026-12-30T12:00:00Z"
+                ],
+                [
+                    "id": "thr-invalid-ts",
+                    "title": "Invalid snooze timestamp",
+                    "status": "completed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozedUntil": "not-a-timestamp"
+                ],
+                [
+                    "id": "thr-waiting-snoozed",
+                    "title": "Waiting while snoozed",
+                    "status": "waiting",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozedUntil": "2026-12-30T12:00:00Z"
+                ],
+                [
+                    "id": "thr-failed-snoozed",
+                    "title": "Failed while snoozed",
+                    "status": "failed",
+                    "projectId": "p1",
+                    "settled": false,
+                    "snoozed": true
+                ]
+            ]
+        ]
+
+        let summaries = Dictionary(uniqueKeysWithValues: T3MCPClient.parseThreadList(listPayload).map { ($0.id, $0) })
+
+        let future = try XCTUnwrap(summaries["thr-future-snooze"])
+        XCTAssertNil(future.snoozedState)
+        XCTAssertEqual(future.snoozedUntil, "2026-12-30T12:00:00Z")
+        XCTAssertTrue(future.isSnoozed(at: now))
+        XCTAssertFalse(future.needsAction)
+        XCTAssertFalse(future.needsAttention(at: now))
+
+        let expired = try XCTUnwrap(summaries["thr-expired-snooze"])
+        XCTAssertEqual(expired.snoozedState, true)
+        XCTAssertEqual(expired.snoozedUntil, "2026-12-29T11:59:59Z")
+        XCTAssertFalse(expired.isSnoozed(at: now))
+        XCTAssertTrue(expired.needsAttention(at: now))
+
+        let boundary = try XCTUnwrap(summaries["thr-exact-boundary"])
+        XCTAssertFalse(boundary.isSnoozed(at: now))
+        XCTAssertTrue(boundary.needsAttention(at: now))
+
+        let indefinite = try XCTUnwrap(summaries["thr-indefinite-snooze"])
+        XCTAssertEqual(indefinite.snoozedState, true)
+        XCTAssertNil(indefinite.snoozedUntil)
+        XCTAssertTrue(indefinite.isSnoozed(at: now))
+        XCTAssertFalse(indefinite.needsAttention(at: now))
+
+        let explicitFalse = try XCTUnwrap(summaries["thr-explicit-false"])
+        XCTAssertEqual(explicitFalse.snoozedState, false)
+        XCTAssertNil(explicitFalse.snoozedUntil)
+        XCTAssertFalse(explicitFalse.isSnoozed(at: now))
+        XCTAssertTrue(explicitFalse.needsAttention(at: now))
+
+        let contradictory = try XCTUnwrap(summaries["thr-contradictory"])
+        XCTAssertNil(contradictory.snoozedState)
+        XCTAssertNil(contradictory.snoozedUntil)
+        XCTAssertFalse(contradictory.isSnoozed(at: now))
+        XCTAssertTrue(contradictory.needsAttention(at: now))
+
+        let invalidTs = try XCTUnwrap(summaries["thr-invalid-ts"])
+        XCTAssertNil(invalidTs.snoozedState)
+        XCTAssertNil(invalidTs.snoozedUntil)
+        XCTAssertFalse(invalidTs.isSnoozed(at: now))
+        XCTAssertTrue(invalidTs.needsAttention(at: now))
+
+        // Waiting and failed threads still need action unless settled.
+        let waiting = try XCTUnwrap(summaries["thr-waiting-snoozed"])
+        XCTAssertTrue(waiting.isSnoozed(at: now))
+        XCTAssertTrue(waiting.needsAction)
+        XCTAssertTrue(waiting.needsAttention(at: now))
+
+        let failed = try XCTUnwrap(summaries["thr-failed-snoozed"])
+        XCTAssertTrue(failed.isSnoozed(at: now))
+        XCTAssertTrue(failed.needsAction)
+        XCTAssertTrue(failed.needsAttention(at: now))
+
+        // Detail parsing forwards snooze metadata onto threadSummary.
+        let detailRaw: [String: Any] = [
+            "thread": [
+                "threadId": "thr-detail-snooze",
+                "projectId": "p1",
+                "title": "Detail snoozed",
+                "status": "completed",
+                "settled": false,
+                "snoozed": true,
+                "snoozedUntil": "2026-12-30T09:00:00+02:00"
+            ],
+            "items": []
+        ]
+        let detail = T3MCPClient.parseThreadDetail(threadId: "thr-detail-snooze", dict: detailRaw)
+        XCTAssertEqual(detail.snoozed, true)
+        XCTAssertEqual(detail.snoozedUntil, "2026-12-30T09:00:00+02:00")
+        XCTAssertTrue(detail.threadSummary.isSnoozed(at: now))
+        XCTAssertFalse(detail.threadSummary.needsAttention(at: now))
     }
 }
 

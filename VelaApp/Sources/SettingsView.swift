@@ -424,6 +424,17 @@ struct SettingsView: View {
             }
         }
 
+        Section {
+            Toggle("Auto-settle routine threads", isOn: $settingsDraft.autoSettleRoutineThreads)
+                .formControlTarget()
+        } header: {
+            Text("Routines")
+                .foregroundStyle(AppTheme.supportingText)
+        } footer: {
+            Text("Automatically settles a routine’s bound thread after a clean completed run so it stays out of Needs attention. Skips open threads, unsent drafts, manual follow-ups, and reopened threads.")
+                .foregroundStyle(AppTheme.supportingText)
+        }
+
         EnumSupportSections()
 
         Section(header: Text("About").foregroundStyle(AppTheme.supportingText)) {

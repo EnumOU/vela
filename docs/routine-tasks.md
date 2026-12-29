@@ -14,6 +14,8 @@ Open the routine to see its status, recent runs and **Tasks from latest run** wh
 
 **Open Routine Thread in Chat** opens the shared conversation where reports arrive. You can pin, settle or reopen it without interrupting the schedule. Vela hides **Archive** on that conversation while any routine uses it, even when paused. Manage the schedule itself with **Pause**, **Enable Schedule**, **Edit** or **Delete**.
 
+In **Settings → Routines**, you can optionally turn on **Auto-settle routine threads** (off by default). When enabled, Vela calls `t3_thread_organize` (`settle`) on a routine’s bound conversation after a clean, completed scheduler run so finished routine threads do not collect in **Needs attention**. Vela skips auto-settling whenever the thread is already settled or archived, is still running or waiting/failed, has a malformed or incomplete report, has a newer manual follow-up turn after the routine run, is currently open in Chat or has an unsent draft or pending send, or was already auto-settled or manually reopened for that same run ID (only a strictly newer clean scheduler run can trigger it again). Failures to auto-settle are logged without interrupting routine sync.
+
 ## Work through tasks
 
 The **Tasks** badge counts **Open** items in the active workspace. Tap a finding to check its deadline and report. **Open Source** is available when the report includes an HTTPS link that passes format checks. Vela shows the destination host before opening. Only continue if you recognize it.
