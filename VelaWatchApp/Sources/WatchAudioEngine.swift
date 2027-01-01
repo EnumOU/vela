@@ -78,7 +78,7 @@ final class WatchAudioEngine: NSObject, ObservableObject, AVAudioPlayerDelegate,
 
     func requestMicrophonePermission() async -> Bool {
         await withCheckedContinuation { continuation in
-            AVAudioApplication.requestRecordPermission { granted in
+            AVAudioApplication.requestRecordPermission { @Sendable granted in
                 continuation.resume(returning: granted)
             }
         }
@@ -132,7 +132,7 @@ final class WatchAudioEngine: NSObject, ObservableObject, AVAudioPlayerDelegate,
         inputNode.removeTap(onBus: 0)
         let capture = recordingID
         let silenceTimeout = silenceTimeoutSeconds
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] pcmBuffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { @Sendable [weak self] pcmBuffer, _ in
             let chunk = AudioDSP.convertToPCM16Mono(pcmBuffer, using: converter, targetFormat: targetFormat)
             guard !chunk.isEmpty else { return }
             let rms = AudioDSP.computeRMS(pcm16: chunk)

@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import os
+import Speech
 import UIKit
 import XCTest
 import VelaCore
@@ -154,6 +155,55 @@ final class DisplayFormattingTests: XCTestCase {
         XCTAssertEqual(DateDisplay.weekdaySummary([0]), Calendar.current.shortStandaloneWeekdaySymbols[0])
         XCTAssertEqual(DateDisplay.weekdaySummary([0, 6]), "Weekends")
         XCTAssertEqual(DateDisplay.weekdaySummary([]), "Select at least one day")
+    }
+}
+
+final class MicrophoneTapTests: XCTestCase {
+    @MainActor func testTapsAcceptAudioOffMainAndDeliverUpdatesOnMain() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let target = try XCTUnwrap(AudioDSP.makePCM16MonoFormat())
+        let converter = try XCTUnwrap(AVAudioConverter(from: format, to: target))
+        let capture = VADAudioCaptureBuffer(configuration: VADConfiguration(requiredSpeechFrames: 1))
+        let input = AppleSpeechInput(SFSpeechAudioBufferRecognitionRequest())
+        let dictation = expectation(description: "Dictation detected speech")
+        let speech = expectation(description: "Speech meter updated")
+        let playback = expectation(description: "Interruption retained its audio")
+
+        let record = MicrophoneTap.dictation(
+            converter: converter, targetFormat: target, buffer: capture, silenceTimeout: 1
+        ) { level, step in
+            MainActor.assertIsolated()
+            XCTAssertEqual(level, 0.5, accuracy: 0.001)
+            XCTAssertTrue(step.capturingSpeech)
+            dictation.fulfill()
+        }
+        let recognize = MicrophoneTap.appleSpeech(input: input) { level in
+            MainActor.assertIsolated()
+            XCTAssertEqual(level, 0.5, accuracy: 0.001)
+            speech.fulfill()
+        }
+        let monitor = MicrophoneTap.interruption(ready: 0) { copy, rms in
+            MainActor.assertIsolated()
+            XCTAssertEqual(rms, 0.1, accuracy: 0.001)
+            XCTAssertEqual(copy.floatChannelData?[0][0], 0.1)
+            playback.fulfill()
+        }
+
+        try await Task.detached {
+            dispatchPrecondition(condition: .notOnQueue(.main))
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+            pcm.frameLength = pcm.frameCapacity
+            let samples = try XCTUnwrap(pcm.floatChannelData?[0])
+            samples.update(repeating: 0.1, count: Int(pcm.frameLength))
+            let time = AVAudioTime(sampleTime: 0, atRate: format.sampleRate)
+            record(pcm, time)
+            recognize(pcm, time)
+            monitor(pcm, time)
+            samples[0] = 0
+        }.value
+        input.endAudio()
+        XCTAssertTrue(capture.hasBufferedAudio)
+        await fulfillment(of: [dictation, speech, playback], timeout: 3)
     }
 }
 

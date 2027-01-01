@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 import Speech
 import UIKit
 import VelaCore
@@ -193,6 +194,70 @@ public enum VoiceEngineState: Equatable {
     case error(String)
 }
 
+/// Serialize the last audio callback with endAudio, discarding any late buffers.
+final class AppleSpeechInput: Sendable {
+    private let request: OSAllocatedUnfairLock<SFSpeechAudioBufferRecognitionRequest?>
+
+    init(_ request: SFSpeechAudioBufferRecognitionRequest) {
+        self.request = OSAllocatedUnfairLock(uncheckedState: request)
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        // The borrowed PCM buffer stays on this thread for the synchronous append.
+        request.withLockUnchecked { $0?.append(buffer) }
+    }
+
+    func endAudio() {
+        request.withLock {
+            $0?.endAudio()
+            $0 = nil
+        }
+    }
+}
+
+/// AVFAudio invokes taps on its own queue. Keep their entry points independent
+/// of SpeechEngine's main actor, even when installed from a main-actor method.
+enum MicrophoneTap {
+    typealias Handler = @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void
+
+    static func dictation(
+        converter: AVAudioConverter, targetFormat: AVAudioFormat,
+        buffer: VADAudioCaptureBuffer, silenceTimeout: Double,
+        update: @escaping @MainActor @Sendable (Float, VADAudioCaptureBuffer.StepResult) -> Void
+    ) -> Handler {
+        { pcm, _ in
+            let rms = AudioDSP.computeRawRMS(buffer: pcm)
+            let samples = AudioDSP.convertToPCM16Mono(pcm, using: converter, targetFormat: targetFormat)
+            let step = buffer.append(samples: samples, rms: rms, silenceTimeout: silenceTimeout)
+            Task { @MainActor in update(min(1, rms * 5), step) }
+        }
+    }
+
+    static func appleSpeech(
+        input: AppleSpeechInput, update: @escaping @MainActor @Sendable (Float) -> Void
+    ) -> Handler {
+        { pcm, _ in
+            input.append(pcm)
+            let rms = AudioDSP.computeRawRMS(buffer: pcm)
+            Task { @MainActor in update(min(1, rms * 5)) }
+        }
+    }
+
+    static func interruption(
+        ready: TimeInterval, observe: @escaping @MainActor @Sendable (AVAudioPCMBuffer, Float) -> Void
+    ) -> Handler {
+        { pcm, _ in
+            guard ProcessInfo.processInfo.systemUptime >= ready else { return }
+            let rms = AudioDSP.computeRawRMS(buffer: pcm)
+            // NSCopying doesn't express ownership transfer. Only the main actor uses this independent copy.
+            nonisolated(unsafe) let copy = pcm.copy() as? AVAudioPCMBuffer
+            Task { @MainActor in
+                if let copy { observe(copy, rms) }
+            }
+        }
+    }
+}
+
 /// Manages iOS audio session, hands-free VAD + OpenAI `gpt-transcribe` STT (with Apple Speech fallback),
 /// live mic amplitude metering, barge-in detection, and OpenAI `gpt-audio-1.5` TTS (with Apple TTS fallback).
 @MainActor
@@ -223,7 +288,7 @@ public final class SpeechEngine: NSObject, ObservableObject {
 
     // Apple Speech fallback state
     private var speechRecognizer: SFSpeechRecognizer?
-    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionInput: AppleSpeechInput?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var silenceTimer: Timer?
     private var hasHeardSpeechInTurn: Bool = false
@@ -414,7 +479,7 @@ public final class SpeechEngine: NSObject, ObservableObject {
         guard await AVAudioApplication.requestRecordPermission() else { return false }
         guard needsAppleSpeech else { return true }
         let speechOK = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { status in
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in
                 continuation.resume(returning: status == .authorized)
             }
         }
@@ -442,7 +507,7 @@ public final class SpeechEngine: NSObject, ObservableObject {
         var status = SFSpeechRecognizer.authorizationStatus()
         if status == .notDetermined && UIApplication.shared.applicationState == .active {
             status = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { grantedStatus in
+                SFSpeechRecognizer.requestAuthorization { @Sendable grantedStatus in
                     continuation.resume(returning: grantedStatus)
                 }
             }
@@ -478,7 +543,7 @@ public final class SpeechEngine: NSObject, ObservableObject {
         let box = URLRecognitionBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let task = recognizer.recognitionTask(with: request) { result, error in
+                let task = recognizer.recognitionTask(with: request) { @Sendable result, error in
                     if let result {
                         let text = result.bestTranscription.formattedString
                             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -584,8 +649,8 @@ public final class SpeechEngine: NSObject, ObservableObject {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
         }
-        recognitionRequest?.endAudio()
-        recognitionRequest = nil
+        recognitionInput?.endAudio()
+        recognitionInput = nil
         recognitionTask?.cancel()
         recognitionTask = nil
         vadBuffer.reset()
@@ -710,23 +775,19 @@ public final class SpeechEngine: NSObject, ObservableObject {
             _ = buffer.append(samples: samples, rms: AudioDSP.computeRawRMS(buffer: pcm), silenceTimeout: silenceTimeout)
         }
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: tapFormat) { [weak self] pcmBuffer, _ in
-            let rawRMS = AudioDSP.computeRawRMS(buffer: pcmBuffer)
-            let displayLevel = min(1.0, rawRMS * 5.0)
-            let pcm16 = AudioDSP.convertToPCM16Mono(pcmBuffer, using: converter, targetFormat: targetFormat)
-            let step = buffer.append(samples: pcm16, rms: rawRMS, silenceTimeout: silenceTimeout)
-
-            Task { @MainActor [weak self] in
-                guard let self, self.captureID == id, self.isRecording else { return }
-                self.micLevel = displayLevel
-                if self.isCapturingSpeech != step.capturingSpeech {
-                    self.isCapturingSpeech = step.capturingSpeech
-                }
-                if step.shouldFinalize && self.isRecording {
-                    self.finalizeOpenAIVADUtterance()
-                }
+        let tap = MicrophoneTap.dictation(
+            converter: converter, targetFormat: targetFormat, buffer: buffer, silenceTimeout: silenceTimeout
+        ) { [weak self] displayLevel, step in
+            guard let self, self.captureID == id, self.isRecording else { return }
+            self.micLevel = displayLevel
+            if self.isCapturingSpeech != step.capturingSpeech {
+                self.isCapturingSpeech = step.capturingSpeech
+            }
+            if step.shouldFinalize && self.isRecording {
+                self.finalizeOpenAIVADUtterance()
             }
         }
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: tapFormat, block: tap)
 
         audioEngine.prepare()
         do {
@@ -811,7 +872,8 @@ public final class SpeechEngine: NSObject, ObservableObject {
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
-        recognitionRequest = request
+        let input = AppleSpeechInput(request)
+        recognitionInput = input
 
         let inputNode = audioEngine.inputNode
         guard let tapFormat = validInputFormat(for: inputNode) else {
@@ -820,16 +882,13 @@ public final class SpeechEngine: NSObject, ObservableObject {
             return
         }
 
-        for pcm in preRoll where pcm.format == tapFormat { request.append(pcm) }
+        for pcm in preRoll where pcm.format == tapFormat { input.append(pcm) }
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-            request.append(buffer)
-            let displayLevel = min(1.0, AudioDSP.computeRawRMS(buffer: buffer) * 5.0)
-            Task { @MainActor [weak self] in
-                guard let self, self.captureID == id, self.isRecording else { return }
-                self.micLevel = displayLevel
-            }
+        let tap = MicrophoneTap.appleSpeech(input: input) { [weak self] displayLevel in
+            guard let self, self.captureID == id, self.isRecording else { return }
+            self.micLevel = displayLevel
         }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: tapFormat, block: tap)
 
         audioEngine.prepare()
         do {
@@ -844,19 +903,19 @@ public final class SpeechEngine: NSObject, ObservableObject {
             return
         }
 
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        recognitionTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
+            let text = result?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isFinal = result?.isFinal == true
             Task { @MainActor [weak self] in
                 guard let self, self.captureID == id, self.isRecording else { return }
-                if let result {
-                    let text = result.bestTranscription.formattedString
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                if let text {
                     if !text.isEmpty {
                         self.partialTranscript = text
                         self.hasHeardSpeechInTurn = true
                         self.isCapturingSpeech = true
                         self.resetAppleSilenceTimer(timeout: silenceTimeout)
                     }
-                    if result.isFinal {
+                    if isFinal {
                         self.finalizeAppleUtterance()
                     }
                 }
@@ -953,15 +1012,11 @@ public final class SpeechEngine: NSObject, ObservableObject {
                     let id = playbackID
                     let ready = ProcessInfo.processInfo.systemUptime + 0.25
                     input.removeTap(onBus: 0)
-                    input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] pcm, _ in
-                        guard ProcessInfo.processInfo.systemUptime >= ready,
-                              let copy = pcm.copy() as? AVAudioPCMBuffer else { return }
-                        let rms = AudioDSP.computeRawRMS(buffer: pcm)
-                        Task { @MainActor [weak self] in
-                            guard let self, self.monitoringPlayback, self.playbackID == id else { return }
-                            self.observeInterruption(copy, rms: rms)
-                        }
+                    let tap = MicrophoneTap.interruption(ready: ready) { [weak self] copy, rms in
+                        guard let self, self.monitoringPlayback, self.playbackID == id else { return }
+                        self.observeInterruption(copy, rms: rms)
                     }
+                    input.installTap(onBus: 0, bufferSize: 1024, format: format, block: tap)
                     monitoringPlayback = true
                     try audioEngine.start()
                     return
