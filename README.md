@@ -6,7 +6,7 @@
 
 Vela brings your [T3 Code](https://github.com/pingdotgg/t3code) workspace to iPhone, iPad and Apple Watch. Use a daily conversation for quick questions, start a separate thread for a longer task, or check a routine’s findings on the go.
 
-- **Chat** lets you send text, images and files, search conversations, follow a running request and answer questions. Review pending approvals in T3 Code.
+- **Chat** opens on Daybook. The latest reply from Today appears above questions, running work and pinned conversations. Answer short choices directly in the feed, open Activity for longer questions and review approvals in T3 Code. Use the plus menu in Today’s composer to attach images or files and choose a model.
 - **Voice** supports English and Estonian. Interrupt a spoken reply to ask a follow-up. The Watch sends audio through your paired iPhone.
 - **Routines** run on your T3 Code server. Create a paused schedule, try one run, then decide when it should repeat.
 - **Tasks** collects findings from [routine reports](docs/routine-tasks.md). Open a finding to prepare a new conversation and review the draft before sending it.

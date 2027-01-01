@@ -29,6 +29,27 @@ struct PendingSend: Identifiable {
     var routineTask: FrozenRoutineTaskLaunch? = nil
 }
 
+/// Place each conversation once. A completed reply can wait behind a question or a live run.
+struct DaybookSections {
+    var attention: [T3ThreadSummary] = []
+    var running: [T3ThreadSummary] = []
+    var pinned: [T3ThreadSummary] = []
+    var replies: [T3ThreadSummary] = []
+    var recent: [T3ThreadSummary] = []
+    var settled: [T3ThreadSummary] = []
+
+    init(threads: [T3ThreadSummary], todayID: String?, now: Date) {
+        for thread in threads where thread.id != todayID {
+            if thread.settled { settled.append(thread) }
+            else if thread.needsAction { attention.append(thread) }
+            else if thread.isActive { running.append(thread) }
+            else if thread.pinned { pinned.append(thread) }
+            else if thread.needsAttention(at: now) { replies.append(thread) }
+            else { recent.append(thread) }
+        }
+    }
+}
+
 /// Manages assistant threads, search, active chat detail/pagination,
 /// drafts, pending sends, thread organize actions, watched threads, and run states.
 @MainActor
@@ -94,6 +115,8 @@ public final class ChatStore {
     }
 
     var runStates: [T3RunKey: RunState] = [:]
+    var daybookRequests: [String: DaybookRequest] = [:]
+    var daybookConfirmation: String?
     var runControlFeedback: String?
     public var watchedThreads: [WatchedThread] = []
 
@@ -210,6 +233,7 @@ public final class ChatStore {
 
     func clearState(for serverId: UUID) {
         runStates = runStates.filter { $0.key.serverID != serverId }
+        daybookRequests = daybookRequests.filter { $0.value.key.serverID != serverId }
         watchedThreads.removeAll { $0.instanceId == serverId }
         pending = pending.filter { $0.key.serverID != serverId }
         drafts = drafts.filter { $0.key.serverID != serverId }
@@ -227,7 +251,9 @@ public final class ChatStore {
 
     func resetForActivation() {
         runControlFeedback = nil
+        daybookConfirmation = nil
         runStates.removeAll()
+        daybookRequests.removeAll()
         activeActivityRunKey = nil
         syncID = UUID()
         searchID = UUID()
@@ -336,6 +362,9 @@ public final class ChatStore {
             }
             workspaceError = nil
             assistantThreads = threads
+            daybookRequests = daybookRequests.filter { id, request in
+                threads.contains { $0.id == id && request.matches($0) }
+            }
             for thread in threads where thread.isActive &&
                 isRoutineOutputThread?(instance.id, thread.id) != true {
                 if !watchedThreads.contains(where: {
@@ -358,7 +387,7 @@ public final class ChatStore {
                 let detailMatchesList = silent
                     && activeChatDetail?.threadId == id
                     && summary != nil
-                    && summary?.isActive == false
+                    && summary?.isActive == false && summary?.needsAction == false
                     && activeChatDetail?.latestRunId == summary?.latestRunId
                     && freshVersion != nil
                     && openChatVersions[id] == freshVersion
@@ -388,20 +417,26 @@ public final class ChatStore {
             guard sync == syncID else { return }
             let previewDate = dailyNow()
             let targets = assistantThreads.filter {
-                $0.isTodayDailyStream || $0.needsAttention(at: previewDate) || threadReplyPreviews[$0.id] != nil
+                $0.isTodayDailyStream || $0.needsAttention(at: previewDate) ||
+                    ($0.pinned && !$0.settled) || threadReplyPreviews[$0.id] != nil
             }
             for thread in targets where thread.id != activeChatThreadId || activeChatDetail == nil {
                 guard sync == syncID, !Task.isCancelled else { return }
-                let version = (thread.updatedAt ?? thread.latestRunId).map { "\($0):\(thread.status ?? "")" }
+                // A question can be replaced without changing the thread status or pending count.
+                let waiting = thread.needsAction && thread.status?.lowercased() != "failed"
+                let version = waiting ? nil : (thread.updatedAt ?? thread.latestRunId).map { "\($0):\(thread.status ?? "")" }
                 if let version, previewVersions[thread.id] == version { continue }
                 do {
-                    let detail = try await client.readThread(threadId: thread.id, limit: 4)
-                    guard sync == syncID else { return }
+                    let detail = try await client.readPage(threadId: thread.id, limit: 4,
+                                                           verifyingProjectId: waiting ? thread.projectId : nil)
+                    guard sync == syncID, connection.activeInstance == instance else { return }
+                    if waiting { trackRuns(detail, on: instance) }
                     threadReplyPreviews[thread.id] = detail.messages.last(where: \.isAssistant)?.text
                     previewVersions[thread.id] = version
                 } catch is CancellationError {
                     return
                 } catch {
+                    if sync == syncID { daybookRequests[thread.id] = nil }
                     let ns = error as NSError
                     Log.mcp.warning("Preview read failed thread=\(thread.id, privacy: .private) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
                 }

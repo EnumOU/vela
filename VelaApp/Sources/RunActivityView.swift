@@ -104,7 +104,7 @@ private struct ThreadRuntimeMode: View {
     }
 }
 
-private struct RunActivityView: View {
+struct RunActivityView: View {
     let chat: ChatStore
     let connection: ConnectionStore
     let key: T3RunKey
@@ -203,7 +203,9 @@ private struct RunActivityView: View {
             if !progress.isTerminal {
                 ForEach(ids.indices, id: \.self) { index in
                     let id = ids[index]
-                    if let question = chat.runStates[key]?.question, question.id == id {
+                    if chat.runStates[key]?.submittedQuestionID == id {
+                        Label("Answer submitted.", systemImage: "checkmark.circle")
+                    } else if let question = chat.runStates[key]?.question, question.id == id {
                         RunQuestionForm(question: question) { answers in
                             guard canControl else { return }
                             Task { await chat.answer(key, question: question, answers: answers) }

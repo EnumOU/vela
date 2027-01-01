@@ -138,6 +138,7 @@ struct AssistantComposerBar: View {
     let onVoiceTap: () -> Void
     var isFocused: FocusState<Bool>.Binding
     var sendPending = false
+    var daybook = false
     @Environment(\.colorScheme) private var colorScheme
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -146,6 +147,8 @@ struct AssistantComposerBar: View {
     private var hasDraft: Bool {
         !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    private var canChooseModel: Bool { !capabilities.isEmpty || selection != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -172,15 +175,17 @@ struct AssistantComposerBar: View {
                     }
                     .keyboardShortcut(.cancelAction)
                 }
-                AttachmentMenu(attachments: $attachments, importing: $importing)
+                AttachmentMenu(attachments: $attachments, importing: $importing,
+                               daybook: daybook, hasModelOverride: selection != nil,
+                               modelOptions: daybook && canChooseModel ? modelMenu.labelStyle(.titleAndIcon) : nil)
                     .disabled(sendPending)
                 if typeSize.isAccessibilitySize {
                     Spacer()
                 } else {
                     input.disabled(sendPending)
                 }
-                if !capabilities.isEmpty || selection != nil {
-                    ModelMenu(language: language, capabilities: capabilities, defaultLabel: defaultLabel, selection: $selection)
+                if !daybook && canChooseModel {
+                    modelMenu
                         .frame(minWidth: 44, minHeight: 44)
                         .foregroundStyle(AppTheme.supportingText)
                         .disabled(sendPending)
@@ -208,16 +213,31 @@ struct AssistantComposerBar: View {
         .buttonStyle(.plain)
         .foregroundStyle(AppTheme.ink)
         .padding(7)
-        .background(colorScheme == .dark ? AppTheme.surface : AppTheme.canvas, in: RoundedRectangle(cornerRadius: 30))
+        .background(composerFill, in: RoundedRectangle(cornerRadius: 30))
         .overlay {
             RoundedRectangle(cornerRadius: 30)
-                .strokeBorder(AppTheme.ink.opacity(colorScheme == .dark && !isFocused.wrappedValue ? 0.34 : 0.93), lineWidth: 1.25)
+                .strokeBorder(AppTheme.ink.opacity(borderOpacity), lineWidth: 1.25)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, daybook ? 16 : 20)
         .padding(.top, 8)
-        .padding(.bottom, isFocused.wrappedValue ? 8 : 12)
+        .padding(.bottom, isFocused.wrappedValue || daybook ? 8 : 12)
         .frame(maxWidth: 740)
         .frame(maxWidth: .infinity)
+    }
+
+    private var modelMenu: some View {
+        ModelMenu(language: language, capabilities: capabilities, defaultLabel: defaultLabel, selection: $selection)
+    }
+
+    private var borderOpacity: Double {
+        if isFocused.wrappedValue { return 0.93 }
+        if daybook { return 0.23 }
+        return colorScheme == .dark ? 0.34 : 0.93
+    }
+
+    private var composerFill: Color {
+        if colorScheme == .dark { return AppTheme.surface }
+        return daybook ? Color.white.opacity(0.45) : AppTheme.canvas
     }
 
     private var input: some View {

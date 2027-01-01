@@ -159,7 +159,7 @@ final class DisplayFormattingTests: XCTestCase {
 
 /// Logic tests run without the app host, a real server, or the user's Keychain.
 final class VoiceSessionControllerTests: XCTestCase {
-    @MainActor private func fixture() throws -> (VoiceSessionController, T3InstanceConfig) {
+    @MainActor private func fixture(host: String = "first.invalid") throws -> (VoiceSessionController, T3InstanceConfig) {
         let suite = "vela.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let config = URLSessionConfiguration.ephemeral
@@ -176,7 +176,7 @@ final class VoiceSessionControllerTests: XCTestCase {
             UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
         }
         XCTAssertTrue(controller.connection.instances.isEmpty)
-        let server = T3InstanceConfig(name: "First", baseURLString: "https://first.invalid", authMode: .bearerToken)
+        let server = T3InstanceConfig(name: "First", baseURLString: "https://\(host)", authMode: .bearerToken)
         try controller.connection.oauthClient.saveBearerToken("fixture", for: server.id)
         controller.connection.instances = [server]
         controller.connection.activeInstanceId = server.id
@@ -590,6 +590,44 @@ private final class OfflineMCP: URLProtocol {
         recordedCallsByHost.withLock { $0[host] = nil }
     }
 
+    private func daybookResponse(host: String, tool: String, args: [String: Any]) -> [String: Any] {
+        let calls = Self.recordedCalls(for: host)
+        let waiting = !calls.contains("respond") || host.hasPrefix("daybook-unconfirmed-") || host.hasPrefix("daybook-lag-")
+        var thread: [String: Any] = [
+            "threadId": "ferry", "title": "Island trip", "projectId": "p", "status": "running",
+            "latestRunId": "r1", "activeRunId": "r1", "waitingForInput": waiting,
+            "pendingRequestCount": waiting ? 1 : 0, "pendingQuestionRequestIds": waiting ? ["q"] : []
+        ]
+        switch tool {
+        case "t3_thread_list":
+            return ["threads": [thread]]
+        case "t3_thread_read":
+            if host.hasPrefix("daybook-replaced-"), calls.contains("t3_pending_request") {
+                thread["pendingQuestionRequestIds"] = ["replacement"]
+            }
+            return ["thread": thread, "recentRuns": [["runId": "r1", "status": "running"]], "items": []]
+        case "t3_pending_request":
+            XCTAssertEqual(args["threadId"] as? String, "ferry")
+            XCTAssertEqual(args["requestId"] as? String, "q")
+            if args["action"] as? String == "respond" {
+                XCTAssertEqual(args["answers"] as? [String: String], ["time": "11:40 AM"])
+                Self.recordedCallsByHost.withLock { $0[host, default: []].append("respond") }
+                return host.hasPrefix("daybook-unconfirmed-") ? [:] : ["sequence": 1]
+            }
+            XCTAssertEqual(args["action"] as? String, "read")
+            let changed = host.hasPrefix("daybook-changed-") && calls.filter { $0 == tool }.count > 1
+            let prompt: [String: Any] = [
+                "id": "time", "question": "Which ferry should I plan around?",
+                "options": [["label": "9:10 AM"], ["label": changed ? "12:30 PM" : "11:40 AM"]]
+            ]
+            if host.hasPrefix("daybook-form-") {
+                return ["requestId": "q", "questions": [prompt, ["id": "notes", "question": "Any notes?"]]]
+            }
+            return ["requestId": "q", "questions": [prompt]]
+        default: return [:]
+        }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -629,6 +667,9 @@ private final class OfflineMCP: URLProtocol {
             var payload: [String: Any] = [:]
             var failure: String?
             switch tool {
+            case let name? where url.host?.hasPrefix("daybook-") == true &&
+                ["t3_thread_list", "t3_thread_read", "t3_pending_request"].contains(name):
+                payload = daybookResponse(host: url.host ?? "", tool: name, args: args ?? [:])
             case "t3_thread_read":
                 if thread == "unavailable" { failure = "Unavailable" }
                 payload = ["threadId": thread, "title": thread, "model": "original", "status": "completed", "items": []]
@@ -747,6 +788,137 @@ private final class OfflineMCP: URLProtocol {
 }
 
 extension VoiceSessionControllerTests {
+    func testDaybookPlacesEachConversationOnceAndKeepsQuestionsAheadOfPins() {
+        let rows: [T3ThreadSummary] = [
+            .init(id: "today", title: "Today", status: "running", waitingForInput: true),
+            .init(id: "reply", title: "Reply", status: "completed"),
+            .init(id: "pin", title: "Pinned", status: "completed", pinned: true),
+            .init(id: "question", title: "Ferry", status: "running", pinned: true, pendingRequestCount: 1),
+            .init(id: "running", title: "Bikes", status: "running", pinned: true),
+            .init(id: "failure", title: "Trip", status: "failed", snoozed: true),
+            .init(id: "later", title: "Later", status: "completed", snoozed: true),
+            .init(id: "done", title: "Done", status: "failed", settled: true, pinned: true)
+        ]
+        let groups = DaybookSections(threads: rows, todayID: "today", now: Date())
+        XCTAssertEqual(groups.attention.map(\.id), ["question", "failure"])
+        XCTAssertEqual(groups.running.map(\.id), ["running"])
+        XCTAssertEqual(groups.pinned.map(\.id), ["pin"])
+        XCTAssertEqual(groups.replies.map(\.id), ["reply"])
+        XCTAssertEqual(groups.recent.map(\.id), ["later"])
+        XCTAssertEqual(groups.settled.map(\.id), ["done"])
+    }
+
+    func testDaybookRequiresAnUnambiguousQuestionOnTheCurrentRun() {
+        let server = UUID()
+        var detail = T3ThreadDetail(threadId: "ferry", title: nil, status: "running",
+                                    latestRunId: "r1", messages: [], projectId: "p")
+        detail.activeRunId = "r1"
+        detail.pendingRequestCount = 1
+        XCTAssertNil(DaybookRequest(detail, serverID: server), "An approval alone is not a question")
+        detail.pendingQuestionRequestIds = ["q"]
+        XCTAssertNotNil(DaybookRequest(detail, serverID: server))
+        detail.pendingRequestCount = 2
+        XCTAssertNil(DaybookRequest(detail, serverID: server))
+        detail.pendingRequestCount = nil
+        detail.pendingQuestionRequestIds = ["q", "q2"]
+        XCTAssertNil(DaybookRequest(detail, serverID: server))
+        detail.pendingQuestionRequestIds = ["q"]
+        detail.activeRunId = "r2"
+        XCTAssertNil(DaybookRequest(detail, serverID: server))
+        detail.activeRunId = nil
+        XCTAssertNil(DaybookRequest(detail, serverID: server))
+        detail.activeRunId = "r1"
+        detail.runStatuses = ["r1": "interrupted"]
+        XCTAssertNil(DaybookRequest(detail, serverID: server))
+    }
+
+    @MainActor private func daybook(_ scenario: String) async throws
+        -> (VoiceSessionController, DaybookRequest, T3PendingQuestion, String) {
+        let host = "daybook-\(scenario)-\(UUID().uuidString.lowercased()).invalid"
+        let (controller, _) = try fixture(host: host)
+        addTeardownBlock { OfflineMCP.clearRecordedCalls(for: host) }
+        await controller.refreshWorkspace()
+        let chat = controller.chat
+        let row = try XCTUnwrap(chat.assistantThreads.first)
+        let request = try XCTUnwrap(chat.daybookRequest(for: row))
+        await chat.loadQuestion(request.key, requestID: request.requestID)
+        let question = try XCTUnwrap(chat.runStates[request.key]?.question)
+        return (controller, request, question, host)
+    }
+
+    @MainActor func testDaybookAnswerSendsOnceAndRefreshesTheBadgeWithoutOpeningChat() async throws {
+        let (controller, request, question, host) = try await daybook("answer")
+        let chat = controller.chat
+        let today = try XCTUnwrap(chat.todayRoute)
+        chat.drafts[today] = "Unsent draft"
+        XCTAssertEqual(chat.actionableCount, 1)
+        XCTAssertEqual(question.daybookPrompt?.options, ["9:10 AM", "11:40 AM"])
+        let spoken = controller.voice.briefingText(for: try XCTUnwrap(chat.assistantThreads.first), preview: "Old reply")
+        XCTAssertTrue(spoken.contains("Which ferry"))
+        XCTAssertFalse(spoken.contains("Old reply"))
+        let secondTap = Task { await chat.answerFromDaybook(request, question: question, option: "11:40 AM") }
+        await chat.answerFromDaybook(request, question: question, option: "11:40 AM")
+        await secondTap.value
+        XCTAssertEqual(OfflineMCP.recordedCalls(for: host).filter { $0 == "respond" }.count, 1)
+        XCTAssertEqual(chat.runStates[request.key]?.lastOutcome, .answered)
+        XCTAssertTrue(chat.daybookConfirmation?.contains("11:40 AM") == true)
+        XCTAssertNil(chat.runStates[request.key]?.question)
+        XCTAssertEqual(chat.actionableCount, 0)
+        XCTAssertEqual(chat.runningAssistantThreads.map(\.id), ["ferry"])
+        XCTAssertEqual(chat.drafts[today], "Unsent draft")
+        XCTAssertNil(chat.chatRoute)
+    }
+
+    @MainActor func testDaybookDoesNotSendReplacedQuestionsOrChangedChoices() async throws {
+        for scenario in ["replaced", "changed"] {
+            let (controller, request, question, host) = try await daybook(scenario)
+            let chat = controller.chat
+            await chat.answerFromDaybook(request, question: question, option: "11:40 AM")
+            XCTAssertFalse(OfflineMCP.recordedCalls(for: host).contains("respond"))
+            XCTAssertEqual(chat.runStates[request.key]?.lastOutcome, .stale)
+            if scenario == "changed" {
+                XCTAssertEqual(chat.runStates[request.key]?.question?.daybookPrompt?.options, ["9:10 AM", "12:30 PM"])
+            } else {
+                XCTAssertEqual(chat.daybookRequests["ferry"]?.requestID, "replacement")
+            }
+            XCTAssertEqual(chat.actionableCount, 1)
+        }
+    }
+
+    @MainActor func testDaybookNeverReplaysAnAnswerWhenTheListLagsOrTheReceiptIsMissing() async throws {
+        for scenario in ["lag", "unconfirmed"] {
+            let (controller, request, question, host) = try await daybook(scenario)
+            let chat = controller.chat
+            await chat.answerFromDaybook(request, question: question, option: "11:40 AM")
+            await chat.answerFromDaybook(request, question: question, option: "11:40 AM")
+            XCTAssertEqual(OfflineMCP.recordedCalls(for: host).filter { $0 == "respond" }.count, 1)
+            XCTAssertEqual(chat.actionableCount, 1, "The badge follows the host's thread list")
+            if scenario == "lag" {
+                XCTAssertNil(chat.daybookRequest(for: try XCTUnwrap(chat.assistantThreads.first)))
+                XCTAssertNotNil(chat.daybookConfirmation)
+            } else {
+                XCTAssertEqual(chat.runStates[request.key]?.lastOutcome, .unconfirmed)
+                XCTAssertNil(chat.daybookConfirmation)
+                XCTAssertNotNil(chat.runControlFeedback)
+            }
+        }
+    }
+
+    @MainActor func testDaybookLeavesFormsInActivityAndRejectsAnOldServerOrUnknownOption() async throws {
+        let (controller, form, questions, formHost) = try await daybook("form")
+        XCTAssertNil(questions.daybookPrompt)
+        await controller.chat.answerFromDaybook(form, question: questions, option: "11:40 AM")
+        XCTAssertFalse(OfflineMCP.recordedCalls(for: formHost).contains("respond"))
+
+        let (other, request, question, host) = try await daybook("switch")
+        let chat = other.chat
+        await chat.answerFromDaybook(request, question: question, option: "1:00 PM")
+        chat.resetForActivation()
+        await chat.answerFromDaybook(request, question: question, option: "11:40 AM")
+        XCTAssertTrue(chat.daybookRequests.isEmpty)
+        XCTAssertFalse(OfflineMCP.recordedCalls(for: host).contains("respond"))
+    }
+
     @MainActor func testColdLaunchSelectsChatWithoutOpeningThread() throws {
         let (controller, _) = try fixture()
         XCTAssertEqual(controller.selectedTab, .chat)

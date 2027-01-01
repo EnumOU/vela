@@ -59,9 +59,13 @@ enum PromptImport {
     }
 }
 
-struct AttachmentMenu: View {
+struct AttachmentMenu<Options: View>: View {
     @Binding var attachments: [T3Attachment]
     @Binding var importing: Bool
+    let daybook: Bool
+    let hasModelOverride: Bool
+    let modelOptions: Options?
+
     @State private var showCamera = false
     @State private var showPhotos = false
     @State private var showFiles = false
@@ -75,17 +79,38 @@ struct AttachmentMenu: View {
 
     var body: some View {
         Menu {
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("Take Photo", systemImage: "camera") {
-                    Task { await openCamera() }
+            Group {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Take Photo", systemImage: "camera") {
+                        Task { await openCamera() }
+                    }
                 }
+                Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
+                Button("Files", systemImage: "folder") { showFiles = true }
             }
-            Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
-            Button("Files", systemImage: "folder") { showFiles = true }
+            .disabled(remaining == 0)
+            if let modelOptions {
+                Divider()
+                modelOptions
+            }
         } label: {
-            Label("Add attachment", systemImage: "paperclip").pageIcon()
+            if daybook {
+                let title: LocalizedStringKey = modelOptions == nil ? "Add attachment" : "Attachments and model"
+                Label(title, systemImage: "plus").pageIcon()
+                    .overlay(alignment: .bottomTrailing) {
+                        if hasModelOverride {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2.bold())
+                                .foregroundStyle(AppTheme.accent)
+                                .padding(4)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            } else {
+                Label("Add attachment", systemImage: "paperclip").pageIcon()
+            }
         }
-        .disabled(importing || remaining == 0)
+        .disabled(importing || (modelOptions == nil && remaining == 0))
         .fullScreenCover(isPresented: $showCamera, onDismiss: {
             importCapture = capturedPhoto != nil
         }) {

@@ -25,6 +25,7 @@ struct ChatFeedView: View {
     @FocusState private var searchFocused: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var stopping: T3ThreadSummary?
+    @State private var reviewing: T3RunKey?
     @State private var searchText: String = ""
     @State private var showSettledThreads = false
     @State private var isConnecting: Bool = false
@@ -44,40 +45,6 @@ struct ChatFeedView: View {
 
     private var searchRequest: SearchRequest {
         SearchRequest(term: searchText.trimmingCharacters(in: .whitespacesAndNewlines), revision: searchRevision)
-    }
-
-    private var todayStreamId: String? {
-        chat.todayDailyStreamThread?.id
-    }
-
-    private var activeUnsettledThreads: [T3ThreadSummary] {
-        chat.assistantThreads.filter { !$0.settled && $0.id != todayStreamId }
-    }
-
-    private var parallelRunningThreads: [T3ThreadSummary] {
-        chat.runningAssistantThreads.filter { $0.id != todayStreamId }
-    }
-
-    private var parallelReadyThreads: [T3ThreadSummary] {
-        chat.attentionThreads
-    }
-
-    private var settledThreads: [T3ThreadSummary] {
-        chat.assistantThreads.filter(\.settled)
-    }
-
-    private var historyThreads: [T3ThreadSummary] {
-        let readyIds = Set(parallelReadyThreads.map(\.id))
-        let runningIds = Set(parallelRunningThreads.map(\.id))
-        return activeUnsettledThreads.filter { !readyIds.contains($0.id) && !runningIds.contains($0.id) }
-    }
-
-    private var pinnedHistory: [T3ThreadSummary] {
-        historyThreads.filter(\.pinned)
-    }
-
-    private var recentHistory: [T3ThreadSummary] {
-        historyThreads.filter { !$0.pinned }
     }
 
     private var usesSplitView: Bool {
@@ -134,6 +101,11 @@ struct ChatFeedView: View {
                 }
             }
         }
+        .sheet(item: $reviewing, onDismiss: {
+            Task { await controller.refreshWorkspace(silent: true) }
+        }) { key in
+            RunActivityView(chat: chat, connection: connection, key: key)
+        }
         .confirmationDialog("Stop this run?", isPresented: Binding(
             get: { stopping != nil }, set: { if !$0 { stopping = nil } }
         ), titleVisibility: .visible, presenting: stopping) { thread in
@@ -149,6 +121,7 @@ struct ChatFeedView: View {
         .onChange(of: controller.selectedTab) { _, _ in dismissKeyboard() }
         .onChange(of: connection.activeInstanceId) { _, _ in
             stopping = nil
+            reviewing = nil
             endSearch()
             connectError = nil
         }
@@ -189,7 +162,7 @@ struct ChatFeedView: View {
                             dismissKeyboard()
                             chat.startNewChat()
                         } label: {
-                            Label("New Thread", systemImage: "plus").pageIcon()
+                            Label("New Thread", systemImage: "square.and.pencil").pageIcon()
                         }
                         .keyboardShortcut("n", modifiers: .command)
                     }
@@ -345,38 +318,54 @@ struct ChatFeedView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(AppTheme.canvas)
 
-                if !parallelRunningThreads.isEmpty {
-                    Section(header: Text("In Progress").feedHeading()) {
-                        ForEach(parallelRunningThreads) { thread in
-                            runningRow(thread)
-                        }
+                if let confirmation = chat.daybookConfirmation {
+                    FeedNotice(message: Text(verbatim: confirmation), symbol: "checkmark.circle.fill", actionTitle: "Dismiss") {
+                        chat.daybookConfirmation = nil
+                    }
+                    .feedRow()
+                    .task(id: confirmation) {
+                        try? await Task.sleep(for: .seconds(6))
+                        guard !Task.isCancelled, chat.daybookConfirmation == confirmation else { return }
+                        chat.daybookConfirmation = nil
                     }
                 }
 
-                if !parallelReadyThreads.isEmpty {
-                    repliesHeader.feedRow()
-                    ForEach(Array(parallelReadyThreads.enumerated()), id: \.element.id) { index, thread in
-                        readyRow(thread, number: index + 1)
+                let groups = DaybookSections(threads: chat.assistantThreads, todayID: chat.todayDailyStreamThread?.id,
+                                              now: chat.dailyNow())
+                if !groups.attention.isEmpty {
+                    let hasQuestions = groups.attention.allSatisfy { chat.daybookRequest(for: $0) != nil }
+                    daybookHeading(hasQuestions ? "Needs a reply" : "Needs attention",
+                                   accent: true, listen: groups.attention)
+                    ForEach(groups.attention) { thread in
+                        readyRow(thread)
+                    }
+                }
+                if !groups.running.isEmpty {
+                    daybookHeading("In Progress")
+                    ForEach(groups.running) { thread in
+                        runningRow(thread)
+                    }
+                }
+                if !groups.pinned.isEmpty {
+                    daybookHeading("Pinned", listen: groups.pinned)
+                    ForEach(groups.pinned) { thread in
+                        conversationRow(thread)
+                    }
+                }
+                if !groups.replies.isEmpty {
+                    daybookHeading("Replies", listen: groups.replies)
+                    ForEach(groups.replies) { thread in
+                        readyRow(thread)
+                    }
+                }
+                if !groups.recent.isEmpty {
+                    daybookHeading("Recent")
+                    ForEach(groups.recent) { thread in
+                        conversationRow(thread)
                     }
                 }
 
-                if !pinnedHistory.isEmpty {
-                    Section(header: Text("Pinned").feedHeading()) {
-                        ForEach(pinnedHistory) { thread in
-                            conversationRow(thread)
-                        }
-                    }
-                }
-
-                if !recentHistory.isEmpty {
-                    Section(header: Text("Recent").feedHeading()) {
-                        ForEach(recentHistory) { thread in
-                            conversationRow(thread)
-                        }
-                    }
-                }
-
-                let settled = settledThreads
+                let settled = groups.settled
                 if !settled.isEmpty {
                     settledHeader(count: settled.count)
                     if showSettledThreads {
@@ -396,7 +385,7 @@ struct ChatFeedView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListHeaderHeight, 30)
+        .environment(\.defaultMinListRowHeight, 0)
         .foregroundStyle(AppTheme.ink)
         .scrollDismissesKeyboard(.interactively)
         .task(id: searchRequest) { await chat.searchThreads(searchRequest.term) }
@@ -410,7 +399,7 @@ struct ChatFeedView: View {
         return VStack(spacing: 0) {
             AssistantComposerBar(
                 language: language,
-                placeholder: "Ask Vela…",
+                placeholder: "Ask in Today…",
                 capabilities: connection.providerCapabilities,
                 defaultLabel: chat.modelDefaultLabel,
                 text: draftMessage,
@@ -421,7 +410,8 @@ struct ChatFeedView: View {
                 },
                 onVoiceTap: { voice.openVoiceMode(destination: .today) },
                 isFocused: $isComposerFocused,
-                sendPending: dailyDraftRoute.flatMap { chat.pending[$0] } != nil
+                sendPending: dailyDraftRoute.flatMap { chat.pending[$0] } != nil,
+                daybook: true
             )
             .id(dailyDraftRoute)
             if let dailyDraftRoute, let outgoing = chat.pending[dailyDraftRoute] {
@@ -445,73 +435,75 @@ struct ChatFeedView: View {
 
     private var todayStreamCard: some View {
         let stream = chat.todayDailyStreamThread
+        let request = stream.flatMap { chat.daybookRequest(for: $0) }
         let preview = stream.flatMap { chat.threadReplyPreviews[$0.id] }
         let previewText = preview.map(FeedPreview.text).flatMap { $0.isEmpty ? nil : $0 }
         let isRunning = stream?.isActive == true && stream?.needsAction == false
 
         return VStack(spacing: 0) {
-            if !isComposerFocused || (!typeSize.isAccessibilitySize && heightClass != .compact) {
+            if !isComposerFocused || usesSplitView {
                 Button {
                     dismissKeyboard()
                     chat.openTodayStream()
                 } label: {
-                    EditionCover(language: language)
+                    EditionCover(language: language, daybook: true)
                         .contentShape(Rectangle())
                 }
                 .accessibilityHint("Open Today")
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 12) {
-                Button {
-                    dismissKeyboard()
-                    chat.openTodayStream()
-                } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        threadHeading {
-                            Text("Today")
-                                .font(.system(.title2, design: .serif).weight(.semibold))
-                            if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
-                            if isRunning { ProgressView().controlSize(.small) }
-                            if stream != nil {
-                                Text(streamSubtitle(stream: stream, isRunning: isRunning))
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.supportingText)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Button {
+                        dismissKeyboard()
+                        chat.openTodayStream()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            threadHeading {
+                                HStack(spacing: 7) {
+                                    Text("Today").font(.custom("Georgia-Bold", size: 23, relativeTo: .title2))
+                                    Image(systemName: "chevron.forward")
+                                        .font(.footnote.weight(.semibold))
+                                        .accessibilityHidden(true)
+                                }
+                                .foregroundStyle(AppTheme.ink)
+                                if isRunning {
+                                    ProgressView().controlSize(.small)
+                                    Text("Working…").font(.caption).foregroundStyle(AppTheme.supportingText)
+                                }
+                            }
+                            if let stream, request == nil { attentionLabel(stream) }
+                            if request == nil, stream?.needsAction != true {
+                                if let previewText {
+                                    Text(verbatim: previewText)
+                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                } else if stream == nil {
+                                    Text("Start today's conversation below.")
+                                }
                             }
                         }
-                        if let stream { attentionLabel(stream) }
-                        if let previewText {
-                            Text(previewText)
-                                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-                        } else if stream == nil {
-                            Text("Start today's conversation below.")
-                                .foregroundStyle(AppTheme.supportingText)
-                        }
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.supportingText)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .multilineTextAlignment(.leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .multilineTextAlignment(.leading)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    if let stream, let preview, previewText != nil {
+                        listenButton(for: stream, preview: preview, prominent: true)
+                    }
                 }
-                .buttonStyle(.plain)
-                if let stream, let preview, previewText != nil {
-                    listenButton(for: stream, preview: preview, prominent: true)
+                if let request {
+                    DaybookQuestion(chat: chat, request: request) { reviewing = request.key }
                 }
             }
-            .padding(.vertical, 15)
-            .overlay(alignment: .bottom) { Divider().overlay(AppTheme.ink.opacity(0.65)) }
-            .padding(.horizontal, 22)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .overlay(alignment: .bottom) { Divider() }
+            .padding(.horizontal, 20)
         }
         .tag(chat.todayDestination)
-    }
-
-    private func streamSubtitle(stream: T3ThreadSummary?, isRunning: Bool) -> String {
-        if isRunning {
-            return L10n.string("Working…", language: language)
-        }
-        if let stream, let time = DateDisplay.relativeString(from: stream.updatedAt, language: language) {
-            return time
-        }
-        return DateDisplay.shortTodayLabel(for: chat.dailyNow(), language: language)
     }
 
     private func runningStatus(_ status: String?) -> LocalizedStringKey {
@@ -524,25 +516,24 @@ struct ChatFeedView: View {
     }
 
     private func runningRow(_ thread: T3ThreadSummary) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 6) {
             Button {
                 dismissKeyboard()
                 chat.openThreadInChat(thread.id)
             } label: {
                 HStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(AppTheme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
+                    ProgressView().controlSize(.small).tint(AppTheme.settledCheck)
+                        .accessibilityHidden(true)
+                    threadHeading {
                         Text(ThreadDisplay.title(for: thread.title, language: language))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
+                            .font(.custom("Georgia", size: 19, relativeTo: .headline))
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
                         Text(runningStatus(thread.status))
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.supportingText)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(AppTheme.settledCheck)
+                            .layoutPriority(1)
                     }
-                    Spacer()
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .multilineTextAlignment(.leading)
@@ -553,7 +544,7 @@ struct ChatFeedView: View {
             Button {
                 stopping = thread
             } label: {
-                Image(systemName: "stop.circle.fill")
+                Image(systemName: "stop.circle")
                     .font(.title3)
                     .frame(width: 44, height: 44)
                     .foregroundStyle(AppTheme.supportingText)
@@ -561,8 +552,10 @@ struct ChatFeedView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Stop \(thread.title)"))
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 10))
         .listRowBackground(AppTheme.canvas)
+        .listRowSeparator(.hidden)
         .tag(ConversationDestination.thread(thread.id))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
@@ -685,17 +678,24 @@ struct ChatFeedView: View {
         .listRowBackground(AppTheme.canvas)
     }
 
-    private var repliesHeader: some View {
-        threadHeading {
-            Text("Needs attention").feedHeading()
-            if !typeSize.isAccessibilitySize { Spacer() }
-            if parallelReadyThreads.count > 1 {
+    private func daybookHeading(_ title: LocalizedStringKey, accent: Bool = false,
+                                listen: [T3ThreadSummary] = []) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.caption.monospaced().weight(.semibold))
+                .textCase(.uppercase)
+                .tracking(1.2)
+                .foregroundStyle(accent ? AppTheme.accent : AppTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+                .layoutPriority(1)
+            headingRule
+            if listen.count > 1 {
                 let playing = voice.playingMessageId == "briefing" && voice.speechEngine.isSpeaking
                 Button {
                     if playing {
                         voice.toggleSpeakMessage(id: "briefing", text: "")
                     } else {
-                        Task { await voice.playAttentionBriefings() }
+                        Task { await voice.playAttentionBriefings(listen) }
                     }
                 } label: {
                     Label(playing ? LocalizedStringKey("Stop") : LocalizedStringKey("Play All"),
@@ -706,8 +706,14 @@ struct ChatFeedView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
             }
         }
+        .frame(minHeight: 32)
+        .padding(.top, 4)
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+        .listRowBackground(AppTheme.canvas)
+        .listRowSeparator(.hidden)
     }
 
     private func replyTime(_ thread: T3ThreadSummary) -> String? {
@@ -717,90 +723,106 @@ struct ChatFeedView: View {
         return DateDisplay.relativeString(from: thread.updatedAt, language: language)
     }
 
-    private func readyRow(_ thread: T3ThreadSummary, number: Int) -> some View {
+    private func readyRow(_ thread: T3ThreadSummary) -> some View {
+        let request = chat.daybookRequest(for: thread)
         let preview = chat.threadReplyPreviews[thread.id]
         let previewText = preview.map(FeedPreview.text).flatMap { $0.isEmpty ? nil : $0 }
-        let time = replyTime(thread)
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if !typeSize.isAccessibilitySize {
-                Text(verbatim: String(format: "%02d", number))
-                    .font(.system(.title3, design: .serif).italic())
-                    .foregroundStyle(AppTheme.accent)
-                    .accessibilityHidden(true)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    dismissKeyboard()
+                    chat.openThreadInChat(thread.id)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        threadHeading {
+                            Text(ThreadDisplay.title(for: thread.title, language: language))
+                                .font(.custom("Georgia", size: 21, relativeTo: .title3))
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+                            if let time = replyTime(thread) {
+                                Text(time)
+                                    .font(.footnote)
+                                    .foregroundStyle(AppTheme.supportingText)
+                                    .layoutPriority(1)
+                            }
+                            if request != nil && previewText == nil && !typeSize.isAccessibilitySize {
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(AppTheme.supportingText)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        if request == nil {
+                            attentionLabel(thread)
+                            if let previewText, thread.status?.lowercased() != "failed" {
+                                Text(verbatim: previewText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.supportingText)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if let preview, previewText != nil {
+                    listenButton(for: thread, preview: preview)
+                }
             }
+            if let request {
+                DaybookQuestion(chat: chat, request: request) { reviewing = request.key }
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 8, trailing: 20))
+        .listRowBackground(AppTheme.canvas)
+        .listRowSeparator(.hidden)
+        .modifier(ThreadSwipeActions(chat: chat, connection: connection, thread: thread))
+    }
+
+    private func conversationRow(_ thread: T3ThreadSummary, inSettledSection: Bool = false) -> some View {
+        HStack(spacing: 8) {
             Button {
                 dismissKeyboard()
                 chat.openThreadInChat(thread.id)
             } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    threadHeading {
-                        Text(ThreadDisplay.title(for: thread.title, language: language))
-                            .font(.custom("Georgia", size: 20, relativeTo: .title3))
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        if !typeSize.isAccessibilitySize { Spacer(minLength: 6) }
-                        if let time {
-                            Text(time)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.supportingText)
-                                .layoutPriority(1)
-                        }
-                    }
-                    attentionLabel(thread)
-                    if let previewText {
-                        Text(previewText)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    if inSettledSection {
+                        Image(systemName: "checkmark")
                             .font(.subheadline)
-                            .foregroundStyle(AppTheme.supportingText)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            .foregroundStyle(AppTheme.settledCheck)
+                            .frame(width: 18)
+                            .accessibilityHidden(true)
                     }
+                    conversationSummary(thread, inSettledSection: inSettledSection)
                 }
+                .padding(.vertical, inSettledSection ? 12 : 8)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            if let preview, previewText != nil {
+            if thread.pinned, !thread.settled, let preview = chat.threadReplyPreviews[thread.id],
+               !FeedPreview.text(preview).isEmpty {
                 listenButton(for: thread, preview: preview)
             }
         }
-        .listRowInsets(EdgeInsets(top: 8, leading: 22, bottom: 8, trailing: 12))
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
         .listRowBackground(AppTheme.canvas)
-        .modifier(ThreadSwipeActions(chat: chat, connection: connection, thread: thread))
-    }
-
-    private func conversationRow(_ thread: T3ThreadSummary, inSettledSection: Bool = false) -> some View {
-        Button {
-            dismissKeyboard()
-            chat.openThreadInChat(thread.id)
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                if inSettledSection {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.settledCheck)
-                        .frame(width: 18)
-                        .accessibilityHidden(true)
-                }
-                conversationSummary(thread, inSettledSection: inSettledSection)
-            }
-            .padding(.vertical, inSettledSection ? 12 : 2)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .multilineTextAlignment(.leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .listRowBackground(AppTheme.canvas)
+        .listRowSeparator(.hidden)
         .modifier(ThreadSwipeActions(chat: chat, connection: connection, thread: thread))
     }
 
     private func conversationSummary(_ thread: T3ThreadSummary, inSettledSection: Bool) -> some View {
         let titleColor = thread.settled && !inSettledSection ? AppTheme.supportingText : AppTheme.ink
-        let previewLines: Int? = typeSize.isAccessibilitySize ? nil : 1
+        let previewLines: Int? = typeSize.isAccessibilitySize ? nil : (inSettledSection || thread.pinned ? 1 : 2)
         return VStack(alignment: .leading, spacing: 3) {
             threadHeading {
                 if thread.pinned {
-                    Image(systemName: "pin.fill")
-                        .font(.caption)
+                    Image(systemName: "pin")
+                        .font(.body)
+                        .rotationEffect(.degrees(38))
                         .foregroundStyle(AppTheme.supportingText)
                         .accessibilityLabel("Pinned")
                 } else if thread.settled && !inSettledSection {
@@ -810,7 +832,7 @@ struct ChatFeedView: View {
                         .accessibilityLabel("Settled")
                 }
                 Text(ThreadDisplay.title(for: thread.title, language: language))
-                    .font(.system(.body, design: .serif).weight(thread.needsAttention ? .semibold : .regular))
+                    .font(.custom("Georgia", size: 19, relativeTo: .body))
                     .foregroundStyle(titleColor.opacity(inSettledSection ? 0.84 : 1))
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 6) }
@@ -827,9 +849,101 @@ struct ChatFeedView: View {
                     Text(previewText)
                         .font(.footnote)
                         .foregroundStyle(AppTheme.supportingText)
-                        .lineLimit(inSettledSection ? previewLines : 2)
+                        .lineLimit(previewLines)
                         .multilineTextAlignment(.leading)
                 }
+            }
+        }
+    }
+}
+
+private struct DaybookQuestion: View {
+    let chat: ChatStore
+    let request: DaybookRequest
+    let review: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        let state = chat.runStates[request.key]
+        // If a different request is still loading, retry as soon as the run is free.
+        let blocked = state?.busy == true && state?.loadingQuestionID != request.requestID
+        VStack(alignment: .leading, spacing: 10) {
+            if state?.unconfirmedQuestionID != request.requestID,
+               let question = state?.question, question.requestId == request.requestID,
+               let prompt = question.daybookPrompt {
+                Text(verbatim: prompt.text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                if typeSize.isAccessibilitySize || prompt.optionDescriptions.contains(where: { !$0.isEmpty }) {
+                    buttons(for: question, prompt: prompt, horizontal: false)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        buttons(for: question, prompt: prompt, horizontal: true)
+                        buttons(for: question, prompt: prompt, horizontal: false)
+                    }
+                }
+            } else if state?.busy == true {
+                InlineProgress(title: "Loading…").formControlTarget()
+            } else {
+                Button("Review in Activity", systemImage: "questionmark.bubble", action: review)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.accent)
+                    .buttonStyle(.plain)
+                    .formControlTarget()
+            }
+        }
+        .disabled(scenePhase != .active || state?.busy != false)
+        .task(id: blocked ? nil : request) {
+            guard !blocked, state?.question?.requestId != request.requestID,
+                  state?.unconfirmedQuestionID != request.requestID else { return }
+            await chat.loadQuestion(request.key, requestID: request.requestID)
+        }
+    }
+
+    private func buttons(for question: T3PendingQuestion, prompt: T3PendingQuestion.Prompt,
+                         horizontal: Bool) -> some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 8))
+        return layout {
+            ForEach(prompt.options.indices, id: \.self) { index in
+                let option = prompt.options[index]
+                let detail = prompt.optionDescriptions[index]
+                Button {
+                    Task { await chat.answerFromDaybook(request, question: question, option: option) }
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(verbatim: option)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                        if !detail.isEmpty {
+                            Text(verbatim: detail)
+                                .font(.footnote)
+                                .foregroundStyle(AppTheme.supportingText)
+                        }
+                    }
+                    .fixedSize(horizontal: horizontal, vertical: true)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(AppTheme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 22))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22).strokeBorder(AppTheme.accent.opacity(0.35))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Sends this answer")
+            }
+            if prompt.allowsCustomAnswer {
+                Button(action: review) {
+                    if horizontal {
+                        Label("Your answer", systemImage: "square.and.pencil").pageIcon()
+                    } else {
+                        Label("Your answer", systemImage: "square.and.pencil").formControlTarget()
+                    }
+                }
+                .foregroundStyle(AppTheme.accent)
+                .buttonStyle(.plain)
             }
         }
     }

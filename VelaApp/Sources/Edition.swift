@@ -111,10 +111,11 @@ struct EditionMasthead<Actions: View>: View {
 struct EditionLandscape: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edition) private var edition
+    var daybook = false
 
     var body: some View {
         Color.clear
-            .aspectRatio(390.0 / 256, contentMode: .fit)
+            .aspectRatio(daybook && edition.isDark ? 2 : 390.0 / 256, contentMode: .fit)
             .overlay {
                 GeometryReader { proxy in
                     let width = proxy.size.width
@@ -130,12 +131,14 @@ struct EditionLandscape: View {
                                 .position(x: width * 0.81, y: height * (edition.period == .morning ? 0.46 : 0.33))
                             Image(decorative: "AlmanacSail").resizable()
                         }
-                        Image(decorative: edition.season.rawValue)
-                            .resizable()
-                            .scaledToFit()
-                            .scaleEffect(x: edition.season == .winter ? -1 : 1, y: 1)
-                            .frame(width: width * 0.28)
-                            .opacity(edition.isDark ? 0.86 : 1)
+                        if !daybook {
+                            Image(decorative: edition.season.rawValue)
+                                .resizable()
+                                .scaledToFit()
+                                .scaleEffect(x: edition.season == .winter ? -1 : 1, y: 1)
+                                .frame(width: width * 0.28)
+                                .opacity(edition.isDark ? 0.86 : 1)
+                        }
                     }
                     .frame(width: width, height: height)
                 }
@@ -202,8 +205,57 @@ struct EditionCover: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("vela.greetingName") private var greetingName = ""
     let language: VoiceLanguage
+    var daybook = false
 
     var body: some View {
+        Group {
+            if daybook {
+                compactCover
+            } else {
+                fullCover
+            }
+        }
+        .foregroundStyle(AppTheme.ink)
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
+        .multilineTextAlignment(.leading)
+    }
+
+    @ViewBuilder private var compactCover: some View {
+        if typeSize.isAccessibilitySize {
+            greeting
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+        } else {
+            Color.clear
+                .aspectRatio(390.0 / 119, contentMode: .fit)
+                .overlay {
+                    GeometryReader { proxy in
+                        let width = proxy.size.width
+                        ZStack(alignment: .leading) {
+                            EditionLandscape(daybook: true)
+                                .frame(width: width * 0.61)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .mask(LinearGradient(colors: [.clear, .black],
+                                                     startPoint: UnitPoint(x: 0.13, y: 0.5),
+                                                     endPoint: UnitPoint(x: 0.46, y: 0.5)))
+                                .frame(width: width, height: proxy.size.height, alignment: .bottomTrailing)
+                                .clipped()
+                                .mask(LinearGradient(colors: [.clear, .black], startPoint: .top,
+                                                     endPoint: UnitPoint(x: 0.5, y: 0.13)))
+                            greeting
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .frame(width: max(0, width * 0.56 - 20), alignment: .leading)
+                                .padding(.leading, 20)
+                        }
+                    }
+                }
+        }
+    }
+
+    private var fullCover: some View {
         VStack(alignment: .leading, spacing: 0) {
             if typeSize.isAccessibilitySize {
                 greeting.padding(.horizontal, 22).padding(.top, 12)
@@ -223,10 +275,6 @@ struct EditionCover: View {
                     }
                 }
         }
-        .foregroundStyle(AppTheme.ink)
-        .frame(maxWidth: 540)
-        .frame(maxWidth: .infinity)
-        .multilineTextAlignment(.leading)
     }
 
     private var greeting: some View {
@@ -240,8 +288,8 @@ struct EditionCover: View {
                     .foregroundStyle(AppTheme.accent)
             }
         }
-        .font(.custom("Georgia", size: 42, relativeTo: .largeTitle))
-        .tracking(-1.7)
+        .font(.custom("Georgia", size: daybook ? 29 : 42, relativeTo: .largeTitle))
+        .tracking(daybook ? -1.2 : -1.7)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: name.isEmpty ? salutation : "\(salutation), \(name)"))
     }

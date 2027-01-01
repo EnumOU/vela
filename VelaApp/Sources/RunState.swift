@@ -5,9 +5,14 @@ struct RunState {
     var progress: T3RunProgress
     var activity: T3RunActivity?
     var request: String?
-    var busy = false
+    var operating = false
+    var busy: Bool { operating || loadingQuestionID != nil }
     var notice: String?
     var question: T3PendingQuestion?
+    var loadingQuestionID: String?
+    // A receipt can arrive before the list or activity timeline has caught up.
+    var submittedQuestionID: String?
+    var unconfirmedQuestionID: String?
     var canSteer: Bool?
     var canInterrupt: Bool?
     var lastOutcome: T3RunOutcome?
@@ -25,6 +30,47 @@ struct RunState {
         progress.update(status: status, pendingQuestionRequestIds: questions,
                         pendingRequestCount: requests, pendingWorkCount: work)
         if let question, !questions.contains(question.requestId) { self.question = nil }
+    }
+}
+
+/// A list badge alone cannot identify a question. Only a current run with a single
+/// outstanding question can offer an answer without opening Activity.
+struct DaybookRequest: Equatable {
+    let key: T3RunKey
+    let requestID: String
+
+    init?(_ detail: T3ThreadDetail, serverID: UUID) {
+        guard let project = detail.projectId, !project.isEmpty,
+              let run = detail.activeRunId, !run.isEmpty,
+              detail.latestRunId == nil || detail.latestRunId == run,
+              Self.canAnswer(status: detail.runStatuses?[run] ?? detail.status),
+              detail.pendingRequestCount == nil || detail.pendingRequestCount == 1,
+              let ids = detail.pendingQuestionRequestIds, ids.count == 1, !ids[0].isEmpty,
+              detail.settled != true, detail.archived != true else { return nil }
+        key = T3RunKey(serverID: serverID, projectId: project, threadId: detail.threadId, runId: run)
+        requestID = ids[0]
+    }
+
+    private static func canAnswer(status: String?) -> Bool {
+        guard let status else { return true }
+        return ["running", "in_progress", "waiting", "awaiting_input", "awaitinginput", "waiting_for_input"]
+            .contains(status.lowercased())
+    }
+
+    func matches(_ thread: T3ThreadSummary) -> Bool {
+        thread.id == key.threadId && thread.projectId == key.projectId &&
+            (thread.latestRunId == nil || thread.latestRunId == key.runId) &&
+            (thread.pendingRequestCount == nil || thread.pendingRequestCount == 1) &&
+            thread.needsAction && Self.canAnswer(status: thread.status) && !thread.archived
+    }
+}
+
+extension T3PendingQuestion {
+    var daybookPrompt: Prompt? {
+        guard prompts.count == 1, let prompt = prompts.first, (1...3).contains(prompt.options.count),
+              prompt.text.count <= 200, prompt.options.allSatisfy({ $0.count <= 60 }),
+              prompt.optionDescriptions.allSatisfy({ $0.count <= 100 }) else { return nil }
+        return prompt
     }
 }
 
@@ -68,8 +114,11 @@ extension ChatStore {
     /// The lightweight message read also carries the thread's current run metadata.
     /// Chat previews the newest steps only when a request is missing from the question list.
     func trackRuns(_ detail: T3ThreadDetail, on instance: T3InstanceConfig, historical: Bool = false) {
-        guard let project = detail.projectId, !project.isEmpty else { return }
         let visible = connection.activeInstance == instance
+        if visible, !historical {
+            daybookRequests[detail.threadId] = DaybookRequest(detail, serverID: instance.id)
+        }
+        guard let project = detail.projectId, !project.isEmpty else { return }
         let current = detail.activeRunId ?? detail.latestRunId
         let requests = detail.messages.filter { !$0.isAssistant }
         var ids = Set(requests.compactMap(\.runId))
@@ -143,7 +192,7 @@ extension ChatStore {
             return
         }
         let epoch = connection.workspaceEpoch
-        runStates[key]?.busy = true
+        runStates[key]?.operating = true
         runStates[key]?.notice = nil
         let outcome: T3RunOutcome
         do { outcome = try await action(connection.mcpClient(for: instance)) }
@@ -162,7 +211,8 @@ extension ChatStore {
             notice = L10n.string("Instruction queued for a later turn.", language: lang)
         case .answered:
             notice = L10n.string("Answer submitted.", language: lang)
-            runStates[key]?.question = nil
+            runStates[key]?.submittedQuestionID = state.question?.requestId
+            if runStates[key]?.question == state.question { runStates[key]?.question = nil }
         case .unsupported:
             notice = L10n.string("This host can’t target this run safely. Continue in T3 Code.", language: lang)
         case .stale:
@@ -176,7 +226,7 @@ extension ChatStore {
         runStates[key]?.lastOutcome = outcome
         await refreshRun(key)
         guard epoch == connection.workspaceEpoch else { return }
-        runStates[key]?.busy = false
+        runStates[key]?.operating = false
     }
 
     func control(_ key: T3RunKey, action: T3RunAction) async {
@@ -189,20 +239,82 @@ extension ChatStore {
     func loadQuestion(_ key: T3RunKey, requestID: String) async {
         guard let instance = connection.activeInstance, instance.id == key.serverID,
               let state = runStates[key], !state.busy, !state.progress.isStale,
+              !state.progress.isTerminal, state.submittedQuestionID != requestID,
               state.progress.pendingQuestionRequestIds.contains(requestID) else { return }
         let epoch = connection.workspaceEpoch
-        runStates[key]?.busy = true
-        defer { if epoch == connection.workspaceEpoch { runStates[key]?.busy = false } }
+        runStates[key]?.loadingQuestionID = requestID
+        defer { if epoch == connection.workspaceEpoch { runStates[key]?.loadingQuestionID = nil } }
         do {
             let question = try await connection.mcpClient(for: instance).pendingQuestion(
                 threadId: key.threadId, projectId: key.projectId, runId: key.runId, requestId: requestID)
-            guard epoch == connection.workspaceEpoch, runStates[key]?.progress.pendingQuestionRequestIds.contains(requestID) == true else { return }
+            guard !Task.isCancelled, epoch == connection.workspaceEpoch,
+                  runStates[key]?.progress.pendingQuestionRequestIds.contains(requestID) == true else { return }
             runStates[key]?.question = question
             runStates[key]?.notice = nil
         } catch {
-            guard epoch == connection.workspaceEpoch else { return }
+            guard !Task.isCancelled, epoch == connection.workspaceEpoch,
+                  runStates[key]?.progress.pendingQuestionRequestIds.contains(requestID) == true else { return }
             runStates[key]?.notice = L10n.string("Couldn’t verify this question. Review it in T3 Code.", language: connection.settings.language)
         }
+    }
+
+    func daybookRequest(for thread: T3ThreadSummary) -> DaybookRequest? {
+        guard let request = daybookRequests[thread.id], request.matches(thread),
+              connection.activeInstanceId == request.key.serverID, connection.isActiveInstanceConnected,
+              connection.assistantProjectId == request.key.projectId, workspaceError == nil,
+              let state = runStates[request.key], state.submittedQuestionID != request.requestID,
+              state.progress.phase == .awaitingInput, !state.progress.isStale,
+              state.progress.pendingQuestionRequestIds == [request.requestID],
+              state.progress.pendingRequestCount == nil || state.progress.pendingRequestCount == 1
+        else { return nil }
+        return request
+    }
+
+    func answerFromDaybook(_ request: DaybookRequest, question: T3PendingQuestion, option: String) async {
+        let key = request.key
+        func isCurrent() -> Bool {
+            guard let thread = assistantThreads.first(where: { $0.id == key.threadId }) else { return false }
+            return daybookRequest(for: thread) == request && runStates[key]?.question == question
+        }
+        guard isCurrent(), runStates[key]?.busy == false, question.requestId == request.requestID,
+              runStates[key]?.unconfirmedQuestionID != request.requestID,
+              question.threadId == key.threadId, question.runId == key.runId, question.projectId == key.projectId,
+              let prompt = question.daybookPrompt, prompt.options.contains(option) else { return }
+        let epoch = connection.workspaceEpoch
+        await operate(key) { client in
+            // Recheck the identities and the exact options the user saw. Activity and
+            // the feed use the same busy flag, receipt checks and run refresh.
+            guard let live = try? await client.readPage(threadId: key.threadId, limit: 1,
+                                                        verifyingProjectId: key.projectId),
+                  epoch == connection.workspaceEpoch, isCurrent(),
+                  DaybookRequest(live, serverID: key.serverID) == request,
+                  let current = try? await client.pendingQuestion(threadId: key.threadId, projectId: key.projectId,
+                                                                  runId: key.runId, requestId: request.requestID),
+                  epoch == connection.workspaceEpoch, isCurrent() else { return .stale }
+            guard current == question else {
+                runStates[key]?.question = current
+                return .stale
+            }
+            try await client.respondToQuestion(question, answers: [prompt.id: option])
+            return .answered
+        }
+        guard epoch == connection.workspaceEpoch else { return }
+        switch runStates[key]?.lastOutcome {
+        case .answered:
+            runControlFeedback = nil
+            daybookConfirmation = L10n.string("Answered · \(option)", language: connection.settings.language)
+        case .stale:
+            if runStates[key]?.question == question { runStates[key]?.question = nil }
+            let notice = L10n.string("This question may have changed. Check it before answering.",
+                                     language: connection.settings.language)
+            runStates[key]?.notice = notice
+            runControlFeedback = notice
+        default:
+            // Don't offer a second one-tap send if the host may have received the first.
+            if runStates[key]?.lastOutcome == .unconfirmed { runStates[key]?.unconfirmedQuestionID = request.requestID }
+            runControlFeedback = runStates[key]?.notice
+        }
+        await onRefreshWorkspace?(true)
     }
 
     func answer(_ key: T3RunKey, question: T3PendingQuestion, answers: [String: String]) async {

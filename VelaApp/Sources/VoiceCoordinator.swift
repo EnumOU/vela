@@ -113,6 +113,14 @@ public final class VoiceCoordinator {
 
     func briefingText(for thread: T3ThreadSummary, preview: String?) -> String {
         let language = connection.settings.language
+        if let request = chat.daybookRequest(for: thread),
+           let question = chat.runStates[request.key]?.question, question.requestId == request.requestID,
+           let prompt = question.daybookPrompt {
+            let choices = zip(prompt.options, prompt.optionDescriptions).map { label, detail in
+                detail.isEmpty ? label : "\(label). \(detail)"
+            }
+            return ([prompt.text] + choices).joined(separator: " ")
+        }
         let text = preview
             .map(RoutineTaskExtractor.displayText(from:))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -127,8 +135,8 @@ public final class VoiceCoordinator {
         }
     }
 
-    public func playAttentionBriefings() async {
-        let threads = chat.attentionThreads
+    public func playAttentionBriefings(_ group: [T3ThreadSummary]? = nil) async {
+        let threads = group ?? chat.attentionThreads
         var segments: [String] = []
         let epoch = connection.workspaceEpoch
         for thread in threads {
