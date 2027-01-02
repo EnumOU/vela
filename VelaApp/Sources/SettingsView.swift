@@ -1,6 +1,30 @@
 import SwiftUI
 import VelaCore
 
+private struct TaskBadgeSection: View {
+    @ObservedObject var notifications: NotificationManager
+    @AppStorage(NotificationManager.taskBadgeKey) private var enabled = true
+
+    var body: some View {
+        Section("App Icon") {
+            Toggle("Show open task count", isOn: $enabled)
+                .formControlTarget()
+                .onChange(of: enabled) { _, show in
+                    if show && notifications.badgePermission == .undecided {
+                        Task { _ = await notifications.requestAuthorization() }
+                    }
+                }
+            if enabled && notifications.badgePermission == .undecided {
+                Button("Allow notifications") {
+                    Task { _ = await notifications.requestAuthorization() }
+                }
+            } else if enabled && notifications.badgePermission == .disabled {
+                Link("Enable badges in iOS Settings", destination: URL(string: UIApplication.openNotificationSettingsURLString)!)
+            }
+        }
+    }
+}
+
 struct SettingsView: View {
     let controller: VoiceSessionController
     var voiceOnly = false
@@ -394,6 +418,8 @@ struct SettingsView: View {
         }
 
         voiceSection
+
+        TaskBadgeSection(notifications: controller.notificationManager)
 
         Section(header: Text("Interaction").foregroundStyle(AppTheme.supportingText)) {
             TextField("Greeting name (optional)", text: $greetingName)

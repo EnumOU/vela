@@ -4,6 +4,19 @@ import XCTest
 import VelaCore
 
 final class RoutineTaskControllerTests: XCTestCase {
+    @MainActor
+    func testAppIconBadgeTracksOpenCountAndClearsWhenDisabledOrEmpty() {
+        let notifications = NotificationManager()
+        notifications.updateTaskBadge(openCount: 3, enabled: true)
+        XCTAssertEqual(notifications.taskBadgeCount, 3)
+        notifications.updateTaskBadge(openCount: 3, enabled: false)
+        XCTAssertEqual(notifications.taskBadgeCount, 0)
+        notifications.updateTaskBadge(openCount: 1, enabled: true)
+        XCTAssertEqual(notifications.taskBadgeCount, 1)
+        notifications.updateTaskBadge(openCount: 0, enabled: true)
+        XCTAssertEqual(notifications.taskBadgeCount, 0)
+    }
+
     // MARK: - Fixtures
 
     @MainActor

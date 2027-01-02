@@ -6,7 +6,35 @@ import UserNotifications
 public final class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     public var onOpenThread: ((UUID, String) -> Void)?
 
+    static let taskBadgeKey = "vela.showOpenTaskBadge"
+    enum BadgePermission { case undecided, enabled, disabled }
+    @Published private(set) var badgePermission: BadgePermission?
+    private(set) var taskBadgeCount = 0
     private var active = false
+
+    func updateTaskBadge(openCount: Int, enabled: Bool) {
+        taskBadgeCount = enabled ? openCount : 0
+        refreshTaskBadge()
+    }
+
+    private func refreshTaskBadge() {
+        guard active else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            if settings.authorizationStatus == .notDetermined {
+                badgePermission = .undecided
+                return
+            }
+            guard settings.authorizationStatus != .denied, settings.badgeSetting == .enabled else {
+                badgePermission = .disabled
+                return
+            }
+            badgePermission = .enabled
+            // Read the latest count after the permission check, including any workspace switch.
+            try? await center.setBadgeCount(taskBadgeCount)
+        }
+    }
 
     public func activate() {
         guard !active else { return }
@@ -23,8 +51,9 @@ public final class NotificationManager: NSObject, ObservableObject, UNUserNotifi
 
     public func requestAuthorization() async -> Bool {
         guard active else { return false }
+        defer { refreshTaskBadge() }
         do {
-            return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         } catch {
             return false
         }

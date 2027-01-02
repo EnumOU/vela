@@ -21,6 +21,14 @@ struct VelaApp: App {
     @State private var controller = VelaAppDelegate.controller
     @Environment(\.scenePhase) private var scenePhase
 
+    @AppStorage(NotificationManager.taskBadgeKey) private var showTaskBadge = true
+
+    private func updateTaskBadge() {
+        controller.notificationManager.updateTaskBadge(
+            openCount: controller.routineTasks.openBadgeCount, enabled: showTaskBadge
+        )
+    }
+
     var body: some Scene {
         WindowGroup {
             TimelineView(.everyMinute) { tick in
@@ -39,8 +47,11 @@ struct VelaApp: App {
             .onChange(of: controller.voice.isSessionActive) { _, active in
                 UIApplication.shared.isIdleTimerDisabled = active
             }
+            .onChange(of: controller.routineTasks.openBadgeCount, initial: true) { updateTaskBadge() }
+            .onChange(of: showTaskBadge) { updateTaskBadge() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
+                    updateTaskBadge()
                     Task {
                         await controller.refreshWorkspace()
                     }
