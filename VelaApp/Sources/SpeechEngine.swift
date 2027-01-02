@@ -226,8 +226,10 @@ enum MicrophoneTap {
         update: @escaping @MainActor @Sendable (Float, VADAudioCaptureBuffer.StepResult) -> Void
     ) -> Handler {
         { pcm, _ in
-            let rms = AudioDSP.computeRawRMS(buffer: pcm)
             let samples = AudioDSP.convertToPCM16Mono(pcm, using: converter, targetFormat: targetFormat)
+            guard !samples.isEmpty else { return }
+            // Measure the actual recording, including routes without Float32 channel data.
+            let rms = AudioDSP.computeRMS(pcm16: samples)
             let step = buffer.append(samples: samples, rms: rms, silenceTimeout: silenceTimeout)
             Task { @MainActor in update(min(1, rms * 5), step) }
         }
@@ -772,7 +774,8 @@ public final class SpeechEngine: NSObject, ObservableObject {
         vadBuffer = buffer
         for pcm in preRoll where pcm.format == tapFormat {
             let samples = AudioDSP.convertToPCM16Mono(pcm, using: converter, targetFormat: targetFormat)
-            _ = buffer.append(samples: samples, rms: AudioDSP.computeRawRMS(buffer: pcm), silenceTimeout: silenceTimeout)
+            guard !samples.isEmpty else { continue }
+            _ = buffer.append(samples: samples, rms: AudioDSP.computeRMS(pcm16: samples), silenceTimeout: silenceTimeout)
         }
         inputNode.removeTap(onBus: 0)
         let tap = MicrophoneTap.dictation(

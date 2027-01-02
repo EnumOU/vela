@@ -228,6 +228,39 @@ final class DisplayFormattingTests: XCTestCase {
 }
 
 final class MicrophoneTapTests: XCTestCase {
+    @MainActor func testDictationDetectsQuietIntegerMicrophoneAudioAfterResampling() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                                channels: 1, interleaved: false))
+        let target = try XCTUnwrap(AudioDSP.makePCM16MonoFormat())
+        let converter = try XCTUnwrap(AVAudioConverter(from: format, to: target))
+        let capture = VADAudioCaptureBuffer(configuration: .iOSDefault)
+        let detected = expectation(description: "Voice Mode can offer Send now")
+        detected.assertForOverFulfill = false
+        let tap = MicrophoneTap.dictation(
+            converter: converter, targetFormat: target, buffer: capture, silenceTimeout: 1
+        ) { level, step in
+            if step.capturingSpeech && level > 0 { detected.fulfill() }
+        }
+
+        try await Task.detached {
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048))
+            pcm.frameLength = pcm.frameCapacity
+            let samples = try XCTUnwrap(pcm.int16ChannelData?[0])
+            for index in 0..<18 {
+                let start = index * Int(pcm.frameLength)
+                let amplitude = index < 6 ? 50.0 : 500.0
+                for frame in 0..<Int(pcm.frameLength) {
+                    let phase = Double(start + frame) * 2 * .pi * 220 / format.sampleRate
+                    samples[frame] = Int16(amplitude * sin(phase))
+                }
+                tap(pcm, AVAudioTime(sampleTime: Int64(start), atRate: format.sampleRate))
+            }
+        }.value
+        await fulfillment(of: [detected], timeout: 3)
+        let samples = try XCTUnwrap(capture.drainIfValid())
+        XCTAssertGreaterThan(AudioDSP.computeRMS(pcm16: samples), 0.005)
+    }
+
     @MainActor func testTapsAcceptAudioOffMainAndDeliverUpdatesOnMain() async throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let target = try XCTUnwrap(AudioDSP.makePCM16MonoFormat())

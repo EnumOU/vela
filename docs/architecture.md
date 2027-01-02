@@ -82,7 +82,7 @@ Because T3 Code's OAuth server expects an HTTP loopback redirect URI (RFC 8252) 
 ## Voice pipeline
 
 1. **Capture & STT:**
-   - With OpenAI STT selected and an API key present: `SpeechEngine` downsamples mic input to 16 kHz mono PCM16, runs an RMS energy VAD (`0.022` threshold, 0.5 s pre-roll, configurable 1.0–3.5 s silence timeout, 60 s cap), encodes WAV, and posts to `/audio/transcriptions` (`gpt-transcribe`) with context hints (instance names, routine titles, focused thread title).
+   - With OpenAI STT selected and an API key present, `SpeechEngine` measures speech activity on the same 16 kHz mono PCM16 samples it records. On iPhone and iPad, the RMS threshold starts at `0.022` and adapts to three times the estimated background level, bounded between `0.005` and `0.022`. Two consecutive frames above the threshold start capture and freeze the threshold for that turn. Vela retains 0.5 s of pre-roll and ends the recording after the configured pause (1.0–3.5 s) or 60 s. It sends a WAV to `/audio/transcriptions` (`gpt-transcribe`) with context hints (instance names, routine titles, focused thread title).
    - Otherwise (including Apple Watch WAV recordings when Apple Speech is selected or no OpenAI key is configured): falls back to `SFSpeechRecognizer` on the iPhone for the selected locale (`en-US`, `en-GB`, `et-EE`).
    - Hands-free replies enable a voice-processed microphone tap during playback. Sustained input interrupts the reply and passes up to half a second of audio into the next listening turn. Tap the orb to interrupt on routes without echo cancellation. Inline playback leaves the microphone off.
 2. **Routing:**

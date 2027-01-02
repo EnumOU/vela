@@ -10,6 +10,8 @@ public struct VADConfiguration: Equatable, Sendable {
     public var preRollSamples: Int
     public var maxUtteranceSamples: Int
     public var speechRMSThreshold: Float
+    /// When set, allow the onset threshold to drop in a quiet environment.
+    public var minimumSpeechRMSThreshold: Float?
     public var continuationRMSMultiplier: Float
     public var requiredSpeechFrames: Int
 
@@ -18,6 +20,7 @@ public struct VADConfiguration: Equatable, Sendable {
         preRollSamples: Int = 8_000,
         maxUtteranceSamples: Int = 960_000,
         speechRMSThreshold: Float = 0.022,
+        minimumSpeechRMSThreshold: Float? = nil,
         continuationRMSMultiplier: Float = 1.0,
         requiredSpeechFrames: Int = 2
     ) {
@@ -25,11 +28,12 @@ public struct VADConfiguration: Equatable, Sendable {
         self.preRollSamples = preRollSamples
         self.maxUtteranceSamples = maxUtteranceSamples
         self.speechRMSThreshold = speechRMSThreshold
+        self.minimumSpeechRMSThreshold = minimumSpeechRMSThreshold
         self.continuationRMSMultiplier = continuationRMSMultiplier
         self.requiredSpeechFrames = requiredSpeechFrames
     }
 
-    public static let iOSDefault = VADConfiguration()
+    public static let iOSDefault = VADConfiguration(minimumSpeechRMSThreshold: 0.005)
 
     public static let watchDefault = VADConfiguration(
         sampleRate: 16_000,
@@ -59,6 +63,7 @@ public final class VADAudioCaptureBuffer: Sendable {
         var captured: [Int16] = []
         var isCapturing: Bool = false
         var consecutiveSpeechFrames: Int = 0
+        var backgroundRMS: Float?
         var lastSpeechTime: Date?
         var speechStartTime: Date?
     }
@@ -76,6 +81,7 @@ public final class VADAudioCaptureBuffer: Sendable {
             s.captured.removeAll(keepingCapacity: true)
             s.isCapturing = false
             s.consecutiveSpeechFrames = 0
+            s.backgroundRMS = nil
             s.lastSpeechTime = nil
             s.speechStartTime = nil
         }
@@ -88,7 +94,12 @@ public final class VADAudioCaptureBuffer: Sendable {
         now: Date = Date()
     ) -> StepResult {
         state.withLock { s in
-            let onsetThreshold = configuration.speechRMSThreshold
+            let speechToBackgroundRatio: Float = 3
+            var onsetThreshold = configuration.speechRMSThreshold
+            if let minimum = configuration.minimumSpeechRMSThreshold, let background = s.backgroundRMS {
+                // Require a rise above ambient sound, retaining the fixed gate for loud input.
+                onsetThreshold = min(onsetThreshold, max(minimum, speechToBackgroundRatio * background))
+            }
             let continuationThreshold = onsetThreshold * configuration.continuationRMSMultiplier
             let requiredFrames = max(1, configuration.requiredSpeechFrames)
 
@@ -109,6 +120,12 @@ public final class VADAudioCaptureBuffer: Sendable {
                     }
                 } else {
                     s.consecutiveSpeechFrames = 0
+                    if configuration.minimumSpeechRMSThreshold != nil {
+                        // Ease down from the original threshold so a silent startup buffer
+                        // doesn't immediately make normal room noise look like speech.
+                        let previous = s.backgroundRMS ?? configuration.speechRMSThreshold / speechToBackgroundRatio
+                        s.backgroundRMS = previous + 0.3 * (rms - previous)
+                    }
                 }
 
                 let hitMaxLength = s.isCapturing && s.captured.count >= configuration.maxUtteranceSamples
@@ -146,6 +163,7 @@ public final class VADAudioCaptureBuffer: Sendable {
                 s.preRoll.removeAll(keepingCapacity: true)
                 s.isCapturing = false
                 s.consecutiveSpeechFrames = 0
+                s.backgroundRMS = nil
                 s.lastSpeechTime = nil
                 s.speechStartTime = nil
             }

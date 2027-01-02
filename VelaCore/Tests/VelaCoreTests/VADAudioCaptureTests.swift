@@ -3,6 +3,53 @@ import XCTest
 @testable import VelaCore
 
 final class VADAudioCaptureTests: XCTestCase {
+    func testPhoneDetectsSoftSpeechAboveRoomNoiseAndFinishesAfterPause() throws {
+        let buffer = VADAudioCaptureBuffer(configuration: .iOSDefault)
+        let start = Date(timeIntervalSince1970: 1_000)
+        func frame(_ amplitude: Int16, at offset: Double) -> VADAudioCaptureBuffer.StepResult {
+            let samples = [Int16](repeating: amplitude, count: 1_600)
+            return buffer.append(samples: samples, rms: AudioDSP.computeRMS(pcm16: samples),
+                                 silenceTimeout: 1, now: start.addingTimeInterval(offset))
+        }
+
+        for i in 0..<6 {
+            XCTAssertFalse(frame(45, at: Double(i) / 10).capturingSpeech)
+        }
+        XCTAssertFalse(frame(350, at: 0.6).capturingSpeech)
+        XCTAssertTrue(frame(320, at: 0.7).capturingSpeech)
+        XCTAssertFalse(frame(300, at: 1.4).shouldFinalize)
+        XCTAssertFalse(frame(45, at: 1.9).shouldFinalize)
+        XCTAssertTrue(frame(45, at: 2.5).shouldFinalize)
+        let recording = try XCTUnwrap(buffer.drainIfValid())
+        XCTAssertEqual(recording.first, 45)
+        XCTAssertTrue(recording.contains(350))
+        XCTAssertTrue(recording.contains(300))
+    }
+
+    func testPhoneIgnoresSteadyNoiseAndSingleSpikeAcrossTurns() {
+        let buffer = VADAudioCaptureBuffer(configuration: .iOSDefault)
+        for level: Float in [0, 0.010, 0.001] {
+            _ = buffer.append(samples: [0], rms: 0, silenceTimeout: 1)
+            for i in 0..<40 {
+                let rms = i == 20 ? 0.1 : level
+                let step = buffer.append(samples: [0], rms: rms, silenceTimeout: 1)
+                XCTAssertFalse(step.capturingSpeech)
+            }
+            XCTAssertNil(buffer.drainIfValid(minDurationSeconds: 0))
+        }
+    }
+
+    func testPhoneCanFinishSpeechInLouderRoom() {
+        let buffer = VADAudioCaptureBuffer(configuration: .iOSDefault)
+        let start = Date(timeIntervalSince1970: 1_000)
+        for rms: Float in [0.018, 0.018, 0.04, 0.04] {
+            _ = buffer.append(samples: [0], rms: rms, silenceTimeout: 1, now: start)
+        }
+        XCTAssertTrue(buffer.isCurrentlyCapturing)
+        let pause = buffer.append(samples: [0], rms: 0.018, silenceTimeout: 1, now: start.addingTimeInterval(1.1))
+        XCTAssertTrue(pause.shouldFinalize)
+    }
+
     func testSpeechOnsetRequiresConsecutiveLoudFramesAndIncludesPreRoll() {
         let config = VADConfiguration(
             sampleRate: 16_000,
