@@ -7,18 +7,35 @@ struct RunStatusButton: View {
     let key: T3RunKey
     @State private var presented: T3RunKey?
 
+    private var tint: Color {
+        guard let state = chat.runStates[key] else { return AppTheme.supportingText }
+        if !state.approvals.isEmpty { return AppTheme.attention }
+        switch state.progress.phase {
+        case .running, .accepted, .complete, .replied: return AppTheme.running
+        case .awaitingInput: return AppTheme.attention
+        case .failed, .interrupted: return AppTheme.destructive
+        case .unknown: return AppTheme.supportingText
+        }
+    }
+
     var body: some View {
         Button {
             presented = key
         } label: {
             HStack(spacing: 6) {
-                RunLabel(state: chat.runStates[key])
+                if let state = chat.runStates[key], let count = state.activity?.items.count, count > 0,
+                   [.replied, .complete, .unknown, .accepted].contains(state.progress.phase) {
+                    let et = connection.settings.language == .estonian
+                    Label(et ? "\(count) " + (count == 1 ? "samm" : "sammu")
+                             : "\(count) " + (count == 1 ? "step" : "steps"), systemImage: "list.bullet")
+                        .foregroundStyle(AppTheme.supportingText)
+                } else {
+                    RunLabel(state: chat.runStates[key])
+                }
                 Image(systemName: "chevron.forward").font(.caption2.bold()).accessibilityHidden(true)
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(AppTheme.accent)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(AppTheme.subtleFill, in: RoundedRectangle(cornerRadius: 16))
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
             .formControlTarget()
         }
         .buttonStyle(.plain)
@@ -61,7 +78,7 @@ struct ApprovalReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Approval needed", systemImage: "hand.raised")
-                .font(.headline).foregroundStyle(AppTheme.accent)
+                .font(.headline).foregroundStyle(AppTheme.attention)
             ForEach(state.approvals) { item in
                 if let prompt = item.approvalText {
                     Text(verbatim: prompt).textSelection(.enabled)
@@ -302,10 +319,10 @@ private struct StepHeader: View {
             Spacer()
             if !items.isEmpty && failed == 0 && items.allSatisfy({ $0.status == "completed" }) {
                 Label("\(items.count) completed", systemImage: "checkmark.circle")
-                    .font(.footnote.weight(.medium)).foregroundStyle(AppTheme.settledCheck)
+                    .font(.footnote.weight(.medium)).foregroundStyle(AppTheme.running)
             } else {
                 if failed > 0 {
-                    Text("\(failed) failed").font(.footnote.bold()).foregroundStyle(.red)
+                    Text("\(failed) failed").font(.footnote.bold()).foregroundStyle(AppTheme.destructive)
                 }
                 if running > 0 {
                     Text("\(running) running").font(.footnote.weight(.medium)).foregroundStyle(AppTheme.accent)
@@ -336,8 +353,8 @@ private struct RunStepRow: View {
     }
 
     private var tint: Color {
-        if item.hasFailed { return .red }
-        return item.type == "checkpoint" && item.status == "completed" ? AppTheme.settledCheck : AppTheme.accent
+        if item.hasFailed { return AppTheme.destructive }
+        return item.type == "checkpoint" && item.status == "completed" ? AppTheme.running : AppTheme.accent
     }
 
     var body: some View {
@@ -405,43 +422,72 @@ private struct RunQuestionForm: View {
     let question: T3PendingQuestion
     let submit: ([String: String]) -> Void
     @State private var answers: [String: String] = [:]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ForEach(question.prompts) { prompt in
-            Text(verbatim: prompt.text).font(.headline)
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(question.prompts) { prompt in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: prompt.text).font(.headline)
+                    if typeSize.isAccessibilitySize || prompt.optionDescriptions.contains(where: { !$0.isEmpty }) {
+                        options(prompt, horizontal: false)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            options(prompt, horizontal: true)
+                            options(prompt, horizontal: false)
+                        }
+                    }
+                    if prompt.allowsCustomAnswer {
+                        TextField("Your answer", text: Binding(
+                            get: { answers[prompt.id] ?? "" },
+                            set: { answers[prompt.id] = $0 }
+                        ), axis: .vertical)
+                        .accessibilityLabel(prompt.text)
+                        .formControlTarget()
+                    }
+                }
+            }
+            Button("Submit answer") { submit(answers) }
+                .buttonStyle(EmberActionStyle())
+                .disabled(!question.prompts.allSatisfy {
+                    !(answers[$0.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                })
+        }
+        .onChange(of: question) { answers = [:] }
+    }
+
+    private func options(_ prompt: T3PendingQuestion.Prompt, horizontal: Bool) -> some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
+        return layout {
             ForEach(prompt.options.indices, id: \.self) { index in
                 let option = prompt.options[index]
                 let selected = answers[prompt.id] == option
                 Button {
                     answers[prompt.id] = option
                 } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        VStack(alignment: .leading) {
+                    VStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            if selected { Image(systemName: "checkmark") }
                             Text(verbatim: option)
-                            let detail = prompt.optionDescriptions[index]
-                            if !detail.isEmpty {
-                                Text(verbatim: detail).font(.callout).foregroundStyle(AppTheme.supportingText)
-                            }
                         }
-                    }.formControlTarget()
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(selected ? AppTheme.accent : AppTheme.ink)
+                        let detail = prompt.optionDescriptions[index]
+                        if !detail.isEmpty {
+                            Text(verbatim: detail).font(.callout).foregroundStyle(AppTheme.supportingText)
+                        }
+                    }
+                    .fixedSize(horizontal: horizontal, vertical: true)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(selected ? AppTheme.accentSoft : AppTheme.surfaceSubtle,
+                                in: RoundedRectangle(cornerRadius: 22))
+                    .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(selected ? AppTheme.accent : .clear))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if prompt.allowsCustomAnswer {
-                TextField("Your answer", text: Binding(
-                    get: { answers[prompt.id] ?? "" },
-                    set: { answers[prompt.id] = $0 }
-                ), axis: .vertical)
-                .accessibilityLabel(prompt.text)
-            }
         }
-        Button("Submit answer") { submit(answers) }
-            .disabled(!question.prompts.allSatisfy {
-                !(answers[$0.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            })
-            .onChange(of: question) { answers = [:] }
     }
 }
 

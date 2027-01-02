@@ -96,7 +96,14 @@ struct AttachmentMenu<Options: View>: View {
         } label: {
             if daybook {
                 let title: LocalizedStringKey = modelOptions == nil ? "Add attachment" : "Attachments and model"
-                Label(title, systemImage: "plus").pageIcon()
+                Label(title, systemImage: "plus")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AppTheme.ink)
+                    .frame(width: 34, height: 34)
+                    .background(AppTheme.surfaceSubtle, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                     .overlay(alignment: .bottomTrailing) {
                         if hasModelOverride {
                             Image(systemName: "checkmark.circle.fill")
@@ -107,7 +114,14 @@ struct AttachmentMenu<Options: View>: View {
                         }
                     }
             } else {
-                Label("Add attachment", systemImage: "paperclip").pageIcon()
+                Label("Add attachment", systemImage: "plus")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(AppTheme.supportingText)
+                    .frame(width: 34, height: 34)
+                    .background(AppTheme.surfaceSubtle, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
         }
         .disabled(importing || (modelOptions == nil && remaining == 0))
@@ -255,7 +269,11 @@ struct AttachmentChip: View {
             .accessibilityLabel(Text("Remove \(file.name)"))
         }
         .padding(.leading, 4)
-        .background(AppTheme.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .background(AppTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(AppTheme.cardBorder, lineWidth: 0.75)
+        }
         .task(id: file.id) {
             if file.isImage { preview = await PromptImport.preview(file.fileURL) }
         }

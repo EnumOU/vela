@@ -193,3 +193,112 @@ public enum VoiceOrbWaveform {
         }
     }
 }
+
+#if os(iOS) || os(watchOS)
+import SwiftUI
+
+/// A static mark at text sizes, or a breathing, level-responsive orb in Voice.
+public struct EmberOrbView: View {
+    private let size: CGFloat
+    private let phase: VoiceOrbPhase?
+    private let micLevel: Float
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    #if os(watchOS)
+    @Environment(\.isLuminanceReduced) private var dimmed
+    private let style = VoiceOrbWaveformStyle.watch
+    #else
+    private let dimmed = false
+    private let style = VoiceOrbWaveformStyle.iOS
+    #endif
+
+    public init(size: CGFloat, phase: VoiceOrbPhase? = nil, micLevel: Float = 0) {
+        self.size = size
+        self.phase = phase
+        self.micLevel = micLevel
+    }
+
+    public var body: some View {
+        Group {
+            if let phase, phase != .error, !reduceMotion, !dimmed, animates(phase) {
+                TimelineView(.animation(minimumInterval: 1 / 30)) { tick in
+                    orb(phase, time: tick.date.timeIntervalSinceReferenceDate, level: Double(micLevel))
+                }
+            } else {
+                orb(phase ?? .idle(), time: 0, level: 0)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private func animates(_ phase: VoiceOrbPhase) -> Bool {
+        #if os(watchOS)
+        return phase != .idle()
+        #else
+        return true
+        #endif
+    }
+
+    private func orb(_ phase: VoiceOrbPhase, time: Double, level: Double) -> some View {
+        let halo = VoiceOrbWaveform.haloScale(for: phase, time: time, micLevel: level, style: style)
+        let rim = VoiceOrbWaveform.outerRingScale(for: phase, time: time, micLevel: level, style: style)
+        let rose = Color(red: 0.94, green: 0.13, blue: 0.29)
+        let coral = Color(red: 1, green: 0.32, blue: 0.14)
+        let gold = Color(red: 1, green: 0.75, blue: 0.26)
+        let dark = scheme == .dark
+        let speed = phase == .busy ? 1.4 : phase == .idle() ? 0.32 : 0.65
+        let breathe = sin(time * speed)
+        return Canvas { context, bounds in
+            let unit = bounds.width / 2
+            context.translateBy(x: unit, y: unit)
+            context.scaleBy(x: unit, y: unit)
+            let glow = phase == .error ? rose : coral
+            context.fill(Path(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2)),
+                         with: .radialGradient(Gradient(stops: [
+                            .init(color: glow.opacity(dark ? 0.56 : 0.40), location: 0.25),
+                            .init(color: glow.opacity(dark ? 0.20 : 0.12), location: 0.65),
+                            .init(color: .clear, location: 0.96)
+                         ]), center: .zero, startRadius: 0.20, endRadius: 0.98))
+            context.scaleBy(x: 0.60, y: 0.60)
+            let palette = [coral, rose, rose, coral, gold, gold, coral]
+            for i in 0..<palette.count {
+                var layer = context
+                let t = Double(i)
+                let wave = sin(t * 2.4 + time * speed)
+                layer.rotate(by: .radians(t * 2 * .pi / 7 + 0.14 * breathe + 0.12 * wave))
+                let scale = (0.93 + 0.04 * wave) * (1 + (halo - 1) * 0.62)
+                layer.scaleBy(x: scale, y: scale)
+                var petal = Path()
+                petal.move(to: CGPoint(x: -0.74, y: -0.12))
+                petal.addCurve(to: CGPoint(x: 0.94, y: -0.38),
+                               control1: CGPoint(x: -0.55, y: -0.92), control2: CGPoint(x: 0.65, y: -0.98))
+                petal.addCurve(to: CGPoint(x: 0.23, y: 0.76),
+                               control1: CGPoint(x: 1.34, y: 0.22), control2: CGPoint(x: 0.65, y: 0.67))
+                petal.addCurve(to: CGPoint(x: -0.74, y: -0.12),
+                               control1: CGPoint(x: -0.44, y: 0.94), control2: CGPoint(x: -0.89, y: 0.54))
+                layer.fill(petal, with: .linearGradient(
+                    Gradient(colors: [.white.opacity(0.13), palette[i].opacity(0.24), palette[i].opacity(0.88)]),
+                    startPoint: CGPoint(x: -0.62, y: 0.35), endPoint: CGPoint(x: 0.93, y: -0.18)))
+                layer.stroke(petal, with: .color(.white.opacity(0.31)), lineWidth: 0.007)
+                if size > 30 {
+                    layer.scaleBy(x: 1.12 * rim, y: 1.14 * rim)
+                    layer.stroke(petal, with: .linearGradient(
+                        Gradient(colors: [glow.opacity(0.09), .white.opacity(dark ? 0.54 : 0.32), glow.opacity(0.42)]),
+                        startPoint: CGPoint(x: -1, y: 0), endPoint: CGPoint(x: 1, y: 0)),
+                        lineWidth: max(0.005, 0.6 / size))
+                }
+            }
+            context.fill(Path(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2)),
+                         with: .radialGradient(Gradient(stops: [
+                            .init(color: .white, location: 0),
+                            .init(color: Color(red: 1, green: 0.92, blue: 0.69), location: 0.21),
+                            .init(color: gold.opacity(0.91), location: 0.49),
+                            .init(color: coral.opacity(0), location: 1)
+                         ]), center: CGPoint(x: -0.05, y: -0.065), startRadius: 0, endRadius: 0.83 * halo))
+        }
+        .frame(width: size * 1.44, height: size * 1.44)
+        .saturation(phase == .error ? 0.7 : 1)
+    }
+}
+#endif

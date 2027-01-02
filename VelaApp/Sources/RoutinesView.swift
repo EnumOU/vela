@@ -29,6 +29,10 @@ struct RoutinesView: View {
     @State private var selectedRoutineID: String?
     @State private var afterEditingID: String?
     @State private var showNewRoutine = false
+    @State private var editing: T3ScheduledRoutine?
+    @Environment(\.edition) private var edition
+    @Environment(\.locale) private var locale
+    private var estonian: Bool { language == .estonian }
     private var routinesStore: RoutinesStore { controller.routinesStore }
     private var connection: ConnectionStore { controller.connection }
     private var chat: ChatStore { controller.chat }
@@ -50,10 +54,10 @@ struct RoutinesView: View {
                         }
                     }
                 } else {
-                    inventory
+                    inventory(at: Date())
+                        .id(edition.day)
                 }
             }
-            .background(AppTheme.canvas.ignoresSafeArea())
             .navigationDestination(item: $selectedRoutineID) { id in
                 if let row = routinesStore.routines.first(where: { $0.id == id }) {
                     RoutineDetailsView(controller: controller, routine: row)
@@ -62,11 +66,7 @@ struct RoutinesView: View {
                 }
             }
             .pageHeader {
-                EditionMasthead {
-                    Button { showSettings = true } label: {
-                        Label("Settings", systemImage: "gearshape").pageIcon()
-                    }
-                    .keyboardShortcut(",", modifiers: .command)
+                VelaTopBar(title: "Routines") {
                     if connection.isActiveInstanceConnected {
                         Button { showNewRoutine = true } label: {
                             Label("New Routine", systemImage: "plus").pageIcon()
@@ -74,11 +74,16 @@ struct RoutinesView: View {
                         .keyboardShortcut("n", modifiers: .command)
                         .disabled(connection.assistantProjectId == nil)
                     }
+                    Button { showSettings = true } label: {
+                        Label("Settings", systemImage: "gearshape").pageIcon()
+                    }
+                    .keyboardShortcut(",", modifiers: .command)
                 }
             }
         }
         .id(connection.activeInstanceId)
         .onChange(of: connection.activeInstanceId) { _, _ in
+            editing = nil
             showNewRoutine = false
             selectedRoutineID = nil
             afterEditingID = nil
@@ -87,6 +92,9 @@ struct RoutinesView: View {
             if connection.isActiveInstanceConnected {
                 Task { await routinesStore.refreshForTabEntry() }
             }
+        }
+        .sheet(item: $editing) { saved in
+            RoutineEditorSheet(routinesStore: routinesStore, connection: connection, existing: saved)
         }
         .sheet(isPresented: $showNewRoutine, onDismiss: {
             selectedRoutineID = afterEditingID
@@ -98,113 +106,240 @@ struct RoutinesView: View {
         }
     }
 
-    private var inventory: some View {
-        List {
-            Text("Routines")
-                .font(.custom("Georgia", size: 40, relativeTo: .largeTitle))
-                .tracking(-1.5)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 12)
-                .listRowBackground(AppTheme.canvas)
-                .listRowSeparator(.hidden)
-
-            if let next = nextRoutine {
-                NavigationLink {
-                    RoutineDetailsView(controller: controller, routine: next.routine)
-                } label: {
-                    nextRunLabel(next.routine, at: next.date)
+    private func inventory(at now: Date) -> some View {
+        let agenda = RoutineAgenda(routinesStore.routines, now: now)
+        return List {
+            if let error = routinesStore.routinesError, !routinesStore.isRefreshingRoutines {
+                FeedNotice(message: Text(verbatim: error)) {
+                    Task { await routinesStore.refreshManually() }
                 }
-                .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 8, trailing: 22))
-                .listRowBackground(AppTheme.canvas)
-                .listRowSeparator(.hidden)
+                .feedRow()
+            } else if routinesStore.routines.isEmpty {
+                if routinesStore.isRefreshingRoutines || chat.isRefreshingWorkspace {
+                    InlineProgress(title: "Loading routines…").feedRow()
+                } else {
+                    FeedEmptyState(title: Text("No routines in this workspace."),
+                                   guidance: Text("Tap + to create a routine.")).feedRow()
+                }
             }
-
-            Section {
-                if let error = routinesStore.routinesError, !routinesStore.isRefreshingRoutines {
-                    FeedNotice(message: Text(verbatim: error)) {
-                        Task { await routinesStore.refreshManually() }
-                    }
-                } else if routinesStore.routines.isEmpty {
-                    if routinesStore.isRefreshingRoutines || chat.isRefreshingWorkspace {
-                        InlineProgress(title: "Loading routines…")
+            ForEach(agenda.days.keys.sorted(), id: \.self) { day in
+                let entries = agenda.days[day] ?? []
+                let calendar = Calendar.autoupdatingCurrent
+                let dayTitle = calendar.isDateInToday(day) ? L10n.string("Today", language: language)
+                    : calendar.isDateInTomorrow(day) ? (estonian ? "Homme" : "Tomorrow")
+                    : day.formatted(.dateTime.weekday(.wide).locale(locale))
+                sectionTitle(dayTitle, date: day)
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    let first = entry.id == agenda.firstID
+                    if first {
+                        NextRoutineCard(store: routinesStore, entry: entry, language: language,
+                                        edit: { editing = $0 }, open: { selectedRoutineID = entry.id })
+                            .feedRow()
                     } else {
-                        FeedEmptyState(title: Text("No routines in this workspace."),
-                                       guidance: Text("Tap + to create a routine."))
+                        let starts = index == 0 || entries[index - 1].id == agenda.firstID
+                        timelineRow(entry, starts: starts, ends: index == entries.count - 1)
                     }
                 }
-                ForEach(routinesStore.routines) { routine in
-                    row(routine)
-                }
-            } header: {
-                Text(connection.activeInstance?.assistantWorkspaceTitle ?? "").feedHeading()
             }
-            .listRowBackground(AppTheme.canvas)
+            if !agenda.other.isEmpty {
+                sectionTitle(estonian ? "Muud rutiinid" : "Other routines")
+                ForEach(agenda.other) { routine in otherRow(routine, paused: false) }
+            }
+            if !agenda.paused.isEmpty {
+                sectionTitle(L10n.string("Paused", language: language))
+                ForEach(agenda.paused) { routine in otherRow(routine, paused: true) }
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .foregroundStyle(AppTheme.ink)
-        .refreshable {
-            await routinesStore.refreshManually()
-        }
+        .refreshable { await routinesStore.refreshManually() }
     }
 
-    private func nextRunLabel(_ routine: T3ScheduledRoutine, at date: Date) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Next run")
-                .font(.caption.monospaced().weight(.medium))
-                .textCase(.uppercase)
-                .tracking(1.3)
-                .foregroundStyle(AppTheme.accent)
-            Text(verbatim: routine.title)
-                .font(.custom("Georgia", size: 26, relativeTo: .title2))
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
-            Text(DateDisplay.nextRun(date, for: routine.schedule, language: language))
-                .font(.subheadline)
-        }
-        .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
-        .padding(18)
-        .padding(.trailing, typeSize.isAccessibilitySize ? 0 : 65)
-        .background(alignment: .bottomTrailing) {
-            if !typeSize.isAccessibilitySize {
-                EditionLandscape()
-                    .frame(width: 213)
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0.3),
-                        .init(color: .black, location: 0.78)
-                    ], startPoint: .leading, endPoint: .trailing))
+    private func sectionTitle(_ title: String, date: Date? = nil) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Text(verbatim: title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            if let date {
+                if !typeSize.isAccessibilitySize { Spacer() }
+                Text(date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().locale(locale)))
+                    .font(.subheadline).foregroundStyle(AppTheme.supportingText)
             }
         }
-        .background(AppTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 6)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+        .feedRow()
     }
 
-    private var nextRoutine: (routine: T3ScheduledRoutine, date: Date)? {
-        let now = Date()
-        return routinesStore.routines.compactMap { routine -> (routine: T3ScheduledRoutine, date: Date)? in
-            guard routine.enabledState == true, routine.blockedByPolicy == nil,
-                  let date = DateDisplay.parseISO(routine.nextRunAt), date > now else { return nil }
-            return (routine, date)
-        }.min { $0.date < $1.date }
-    }
-
-    private func row(_ routine: T3ScheduledRoutine) -> some View {
-        NavigationLink {
-            RoutineDetailsView(controller: controller, routine: routine)
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(verbatim: routine.title).font(.custom("Georgia", size: 20, relativeTo: .title3))
-                Text(DateDisplay.scheduleSummary(routine.schedule, language: language)).font(.subheadline)
-                Text(routine.stateLabel(language: language) + " · " + routine.outcomeLabel(language: language))
-                    .foregroundStyle(AppTheme.supportingText)
-                if routine.enabled, let next = DateDisplay.parseISO(routine.nextRunAt) {
-                    Text("Next · \(DateDisplay.nextRun(next, for: routine.schedule, language: language))").foregroundStyle(AppTheme.supportingText)
+    private func timelineRow(_ entry: RoutineAgenda.Entry, starts: Bool, ends: Bool) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        return Button { selectedRoutineID = entry.id } label: {
+            layout {
+                Text(verbatim: entry.clock)
+                    .font(.body.monospacedDigit().weight(.medium))
+                    .frame(minWidth: 62, alignment: .trailing)
+                if !typeSize.isAccessibilitySize {
+                    Color.clear.frame(width: 11)
+                        .overlay {
+                            GeometryReader { rail in
+                                let y: CGFloat = 10
+                                let x = rail.size.width / 2
+                                Path { path in
+                                    if !starts {
+                                        path.move(to: CGPoint(x: x, y: -16))
+                                        path.addLine(to: CGPoint(x: x, y: y - 5))
+                                    }
+                                    if !ends {
+                                        path.move(to: CGPoint(x: x, y: y + 5))
+                                        path.addLine(to: CGPoint(x: x, y: rail.size.height + 16))
+                                    }
+                                }
+                                .stroke(AppTheme.supportingText.opacity(0.45), lineWidth: 1)
+                                Circle().strokeBorder(AppTheme.supportingText, lineWidth: 1.5)
+                                    .frame(width: 11, height: 11).position(x: x, y: y)
+                            }
+                        }
+                        .accessibilityHidden(true)
                 }
-                if routinesStore.busyRoutines.contains(routine.id) { ProgressView() }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: entry.routine.title).font(.headline)
+                    Text(verbatim: RoutineAgenda.cadence(entry.routine.schedule, language: language))
+                        .font(.subheadline).foregroundStyle(AppTheme.supportingText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(AppTheme.supportingText)
+                }
             }
-            .font(.footnote)
-            .padding(.vertical, 4)
-            .accessibilityElement(children: .combine)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 16)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+        }
+        .multilineTextAlignment(.leading)
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func otherRow(_ routine: T3ScheduledRoutine, paused: Bool) -> some View {
+        let blocked = routine.blockedByPolicy != nil
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 10))
+        return Button { selectedRoutineID = routine.id } label: {
+            HStack(spacing: 12) {
+                Image(systemName: blocked ? "lock.fill" : paused ? "pause.fill" :
+                        routine.schedule.type == .webhook ? "bolt.fill" : "repeat")
+                    .font(.subheadline)
+                    .foregroundStyle(blocked ? AppTheme.destructive : paused ? AppTheme.supportingText : AppTheme.accent)
+                    .frame(width: 34, height: 34)
+                    .background(AppTheme.surfaceSubtle, in: Circle())
+                layout {
+                    Text(verbatim: routine.title).font(.body.weight(.medium))
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    if blocked {
+                        Text(verbatim: estonian ? "Reeglitega blokeeritud" : "Blocked by policy")
+                            .foregroundStyle(AppTheme.destructive)
+                    } else if routine.enabledState == nil {
+                        Text("State unknown")
+                    } else {
+                        Text(verbatim: routine.schedule.type == .fixedTime && routine.schedule.fixedTimeDate != nil
+                             ? DateDisplay.scheduleSummary(routine.schedule, language: language)
+                             : RoutineAgenda.cadence(routine.schedule, language: language))
+                    }
+                }
+                .font(.footnote.weight(.medium))
+                Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(AppTheme.supportingText)
+            }
+            .padding(.horizontal, 6)
+            .multilineTextAlignment(.leading)
+            .formControlTarget()
+        }
+        .buttonStyle(.plain)
+        .feedRow()
+    }
+}
+
+private struct NextRoutineCard: View {
+    let store: RoutinesStore
+    let entry: RoutineAgenda.Entry
+    let language: VoiceLanguage
+    let edit: (T3ScheduledRoutine) -> Void
+    let open: () -> Void
+    @State private var confirmRun = false
+    @State private var details: T3ScheduledRoutine?
+    @State private var failed = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let routine = entry.routine
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
+        return VStack(alignment: .leading, spacing: 14) {
+            Button(action: open) {
+                layout {
+                    Text(verbatim: entry.clock)
+                        .font(.title2.monospacedDigit().bold()).foregroundStyle(AppTheme.accent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: routine.title).font(.headline)
+                        Text(verbatim: RoutineAgenda.cadence(routine.schedule, language: language))
+                            .font(.subheadline).foregroundStyle(AppTheme.supportingText)
+                    }
+                    if !typeSize.isAccessibilitySize { Spacer() }
+                    Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(AppTheme.supportingText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            layout {
+                Button(language == .estonian ? "Käivita kohe" : "Run now", systemImage: "play.fill") {
+                    confirmRun = true
+                }
+                .buttonStyle(EmberActionStyle(expand: false))
+                .disabled(details == nil || details?.blockedByPolicy != nil || details?.lastRunStatus == "running"
+                          || routine.lastRunStatus == "running")
+                .confirmationDialog("Run this schedule once?", isPresented: $confirmRun, titleVisibility: .visible) {
+                    Button("Run Now") {
+                        if let details { Task { await store.runRoutineNow(details) } }
+                    }
+                } message: {
+                    Text(verbatim: routine.title)
+                    Text("T3 Code will run the saved routine once without changing the schedule.")
+                }
+                Button("Edit", systemImage: "pencil") {
+                    if let details { edit(details) }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.accent)
+                .buttonStyle(.plain)
+                .formControlTarget()
+                .disabled(details?.prompt == nil)
+                if !typeSize.isAccessibilitySize { Spacer() }
+                Button(action: open) {
+                    Label("Details", systemImage: "ellipsis").labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .disabled(store.busyRoutines.contains(routine.id))
+            if failed { Text("Saved prompt unavailable.").font(.footnote) }
+            if let feedback = store.routineFeedback[routine.id] { Text(feedback).font(.footnote) }
+        }
+        .padding(16)
+        .velaCard(cornerRadius: 22)
+        .task(id: routine) {
+            confirmRun = false
+            details = nil
+            failed = false
+            do { details = try await store.routineDetails(routine) }
+            catch { if !Task.isCancelled { failed = true } }
         }
     }
 }
@@ -261,7 +396,10 @@ struct RoutineDetailsView: View {
                                 LabeledContent("Enabled", value: L10n.string(enabled ? "Yes" : "No", language: language))
                             }
                         }
-                        LabeledContent("Trigger", value: DateDisplay.scheduleSummary(current.schedule, language: language))
+                        LabeledContent("Trigger", value: current.schedule.type == .fixedTime &&
+                                       current.schedule.fixedTimeDate == nil && DateDisplay.parseISO(current.nextRunAt) != nil
+                                       ? RoutineAgenda.cadence(current.schedule, language: language)
+                                       : DateDisplay.scheduleSummary(current.schedule, language: language))
                         LabeledContent("Time zone", value: current.timeZone ?? L10n.string("Not reported", language: language))
                         LabeledContent("Next run", value: nextRun(current))
                         LabeledContent("Outcome", value: current.outcomeLabel(language: language))
@@ -339,7 +477,7 @@ struct RoutineDetailsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Label(warning.title, systemImage: "exclamationmark.triangle")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(AppTheme.attention)
                         if let detail = warning.detail, !detail.isEmpty {
                             Text(verbatim: detail)
                                 .font(.footnote)
@@ -427,7 +565,7 @@ struct RoutineDetailsView: View {
                             .foregroundStyle(task.section == .settled ? AppTheme.settledCheck : AppTheme.accent)
                         if let dueAt = task.dueAt {
                             Text(DateDisplay.taskDueDate(dueAt, language: language))
-                                .foregroundStyle(dueAt.isOverdue(at: now) ? Color.red : AppTheme.supportingText)
+                                .foregroundStyle(dueAt.isOverdue(at: now) ? AppTheme.destructive : AppTheme.supportingText)
                         }
                     }
                     .font(.caption)
@@ -440,10 +578,11 @@ struct RoutineDetailsView: View {
                     _ = chat.openRoutineTask(task)
                 } label: {
                     Image(systemName: primaryAction.systemImage)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(primaryAction == .checkDelivery ? Color.orange : AppTheme.accent)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(primaryAction == .checkDelivery ? AppTheme.attention : AppTheme.accent)
+                        .frame(width: 38, height: 38)
+                        .background(primaryAction == .checkDelivery ? AppTheme.attentionSoft : AppTheme.accentSoft, in: Circle())
                         .frame(width: 44, height: 44)
-                        .background(AppTheme.surface, in: Circle())
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

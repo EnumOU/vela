@@ -18,6 +18,14 @@ struct RunState {
     var lastOutcome: T3RunOutcome?
     var refreshID: UUID?
 
+    var showsReplyActivity: Bool {
+        if activity?.items.isEmpty == false || !approvals.isEmpty { return true }
+        switch progress.phase {
+        case .running, .awaitingInput, .failed, .interrupted: return true
+        case .accepted, .unknown, .complete, .replied: return false
+        }
+    }
+
     var approvals: [T3ActivityItem] {
         guard progress.phase == .awaitingInput, !progress.isStale,
               (progress.pendingRequestCount ?? 0) > progress.pendingQuestionRequestIds.count else { return [] }

@@ -23,32 +23,218 @@ enum L10n {
 
 enum AppTheme {
     static let accent = Color("AccentColor")
-    static let onAccent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? .black : .white
-    })
-    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+
+    private static func rgbColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 255) / 255,
+            green: CGFloat((hex >> 8) & 255) / 255,
+            blue: CGFloat(hex & 255) / 255,
+            alpha: alpha
+        )
+    }
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32, alpha: CGFloat = 1) -> Color {
         Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: CGFloat(rgb >> 16) / 255,
-                           green: CGFloat((rgb >> 8) & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            rgbColor(traits.userInterfaceStyle == .dark ? dark : light, alpha: alpha)
         })
     }
 
-    static let canvas = adaptive(0xFBF4E3, 0x101E32)
-    static let surface = adaptive(0xF1E8D3, 0x20344E)
-    static let settledCheck = adaptive(0x516F6A, 0xA1C9BE)
-    static let ink = adaptive(0x172E42, 0xFFF5DA)
-    // Keep small text legible on both grouped rows and plain backgrounds.
+    private static func adaptiveAlpha(
+        light: UInt32, lightAlpha: CGFloat,
+        dark: UInt32, darkAlpha: CGFloat
+    ) -> Color {
+        Color(uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return rgbColor(dark, alpha: darkAlpha)
+            }
+            return rgbColor(light, alpha: lightAlpha)
+        })
+    }
+
+    static let onAccent = adaptive(0xFFFFFF, 0x221512)
+    static let canvas = adaptive(0xFFFAF5, 0x1B1413)
+    static let surface = adaptive(0xFFFFFF, 0x29201E)
+    static let surfaceSubtle = adaptive(0xF6EFE8, 0x342825)
+    static let userBubble = adaptive(0xF6E8DE, 0x332521)
+    static let ink = adaptive(0x201818, 0xFAF3EC)
     static let supportingText = Color(uiColor: UIColor { traits in
-        UIColor.label.resolvedColor(with: traits)
-            .withAlphaComponent(traits.accessibilityContrast == .high ? 0.9 : 0.72)
+        let highContrast = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return rgbColor(highContrast ? 0xE2D6CE : 0xB5A49B)
+        }
+        return rgbColor(highContrast ? 0x453731 : 0x645650)
     })
-    static let subtleFill = Color(.tertiarySystemFill)
-    static let hairline = Color(.separator)
+
+    // Opaque pairs keep small labels legible over either the glow or a card.
+    static let accentSoft = adaptive(0xFFE9DB, 0x503026)
+    static let running = adaptive(0x205746, 0xA7E6CC)
+    static let runningSoft = adaptive(0xDFF4EA, 0x203D34)
+    static let attention = adaptive(0x78400E, 0xFFD699)
+    static let attentionSoft = adaptive(0xFFECCF, 0x51341D)
+    static let destructive = adaptive(0x942F32, 0xFFB4B1)
+    static let destructiveSoft = adaptive(0xFFEBE8, 0x502827)
+    static let settledCheck = running
+    static let ready = adaptive(0x344D76, 0xC0D6FF)
+    static let readySoft = adaptive(0xEBEEFD, 0x2C3346)
+
+    // Structural lines & fills
+    static let subtleFill = surfaceSubtle
+    static let cardBorder = adaptiveAlpha(light: 0x1C1917, lightAlpha: 0.085, dark: 0xF5F2EC, darkAlpha: 0.085)
+    static let hairline = adaptiveAlpha(light: 0x1C1917, lightAlpha: 0.10, dark: 0xF5F2EC, darkAlpha: 0.10)
+    static let lightShadow = adaptiveAlpha(light: 0x1C1917, lightAlpha: 0.055, dark: 0x000000, darkAlpha: 0.24)
+}
+
+// MARK: - Shared Warm Companion Components
+
+struct EmberBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    var voice = false
+
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            AppTheme.canvas
+            RadialGradient(colors: [Color.orange.opacity(dark ? 0.06 : 0.10), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 370)
+            RadialGradient(colors: [Color(red: 1, green: 0.49, blue: 0.22).opacity(dark ? 0.14 : 0.21), .clear],
+                           center: .topTrailing, startRadius: 0, endRadius: 370)
+            if voice {
+                RadialGradient(colors: [Color(red: 1, green: 0.32, blue: 0.12).opacity(dark ? 0.35 : 0.2), .clear],
+                               center: UnitPoint(x: 0.5, y: 0.36), startRadius: 20, endRadius: 280)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct EmberActionStyle: ButtonStyle {
+    var primary = true
+    var destructive = false
+    var expand = true
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(primary ? AppTheme.onAccent : destructive ? AppTheme.destructive : AppTheme.ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(maxWidth: expand ? .infinity : nil, minHeight: 46)
+            .background(primary ? AppTheme.accent : AppTheme.surfaceSubtle, in: Capsule())
+            .opacity(!enabled ? 0.55 : configuration.isPressed ? 0.76 : 1)
+    }
+}
+
+struct VelaPill: View {
+    let text: Text
+    var systemImage: String? = nil
+    var tint: Color = AppTheme.supportingText
+    var background: Color = AppTheme.surfaceSubtle
+
+    init(_ title: LocalizedStringKey, systemImage: String? = nil, tint: Color = AppTheme.supportingText, background: Color = AppTheme.surfaceSubtle) {
+        self.text = Text(title)
+        self.systemImage = systemImage
+        self.tint = tint
+        self.background = background
+    }
+
+    init(verbatim: String, systemImage: String? = nil, tint: Color = AppTheme.supportingText, background: Color = AppTheme.surfaceSubtle) {
+        self.text = Text(verbatim: verbatim)
+        self.systemImage = systemImage
+        self.tint = tint
+        self.background = background
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            text
+                .font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(background, in: Capsule())
+    }
+}
+
+struct VelaCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = 18
+    var fill: Color = AppTheme.surface
+    var border: Color = AppTheme.cardBorder
+    var shadow: Bool = true
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background(fill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(border, lineWidth: colorScheme == .dark ? 0.75 : 0.75)
+            }
+            .shadow(color: shadow ? AppTheme.lightShadow : .clear, radius: colorScheme == .dark ? 10 : 8, x: 0, y: colorScheme == .dark ? 4 : 2)
+    }
+}
+
+struct VelaSectionHeader<Trailing: View>: View {
+    let title: LocalizedStringKey
+    var tint: Color = AppTheme.supportingText
+    var count: Int? = nil
+    @ViewBuilder let trailing: Trailing
+
+    init(
+        _ title: LocalizedStringKey,
+        tint: Color = AppTheme.supportingText,
+        count: Int? = nil,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) {
+        self.title = title
+        self.tint = tint
+        self.count = count
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .textCase(.uppercase)
+                .tracking(0.6)
+                .foregroundStyle(tint)
+                .accessibilityAddTraits(.isHeader)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            trailing
+            if let count {
+                Text(verbatim: String(format: "%02d", count))
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(AppTheme.supportingText)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+    }
 }
 
 extension View {
+    func velaCard(
+        cornerRadius: CGFloat = 18,
+        fill: Color = AppTheme.surface,
+        border: Color = AppTheme.cardBorder,
+        shadow: Bool = true
+    ) -> some View {
+        modifier(VelaCardModifier(cornerRadius: cornerRadius, fill: fill, border: border, shadow: shadow))
+    }
+
     func formControlTarget() -> some View {
         frame(minHeight: 44).contentShape(Rectangle())
     }
@@ -61,20 +247,33 @@ extension View {
 
     func bottomControlBar<Bar: View>(@ViewBuilder content: () -> Bar) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
-            content().background(AppTheme.canvas, ignoresSafeAreaEdges: .bottom)
+            content()
+                .background(
+                    LinearGradient(
+                        stops: [
+                            .init(color: AppTheme.canvas.opacity(0), location: 0),
+                            .init(color: AppTheme.canvas.opacity(0.92), location: 0.28),
+                            .init(color: AppTheme.canvas, location: 0.65)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    ignoresSafeAreaEdges: .bottom
+                )
         }
     }
 
-    /// The illustrated masthead belongs to the two root screens.
+    /// Top contextual bar for the root screens.
     func pageHeader<Header: View>(@ViewBuilder content: () -> Header) -> some View {
-        toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                content()
-                    .buttonStyle(.plain)
-                    .foregroundStyle(AppTheme.ink)
-                    .frame(maxWidth: .infinity)
-                    .background(AppTheme.canvas)
-            }
+        VStack(spacing: 0) {
+            content()
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.ink)
+                .frame(maxWidth: .infinity)
+            self.clipped()
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .background { EmberBackdrop() }
     }
 
     func detailHeader(_ title: Text, close: Bool = false) -> some View {
@@ -90,24 +289,38 @@ extension View {
             }
     }
 
+    func toolbarGlyph() -> some View {
+        labelStyle(.iconOnly)
+            .font(.system(size: 19, weight: .medium))
+            .foregroundStyle(AppTheme.ink)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
     func pageIcon() -> some View {
         labelStyle(.iconOnly)
-            .font(.system(size: 21, weight: .regular))
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(AppTheme.ink)
+            .frame(width: 36, height: 36)
+            .background(AppTheme.surface, in: Circle())
+            .overlay {
+                Circle().strokeBorder(AppTheme.cardBorder, lineWidth: 0.75)
+            }
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
 
     func feedHeading() -> some View {
-        font(.caption.monospaced().weight(.semibold))
+        font(.caption.weight(.semibold))
             .textCase(.uppercase)
-            .tracking(1.3)
-            .foregroundStyle(AppTheme.ink)
+            .tracking(0.6)
+            .foregroundStyle(AppTheme.supportingText)
             .accessibilityAddTraits(.isHeader)
     }
 
     func feedRow() -> some View {
-        listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 22))
-            .listRowBackground(AppTheme.canvas)
+        listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
     }
 }
@@ -133,22 +346,27 @@ struct FeedNotice: View {
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
             : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            Label { message } icon: { Image(systemName: symbol) }
-                .font(.footnote)
-                .foregroundStyle(AppTheme.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Label { message } icon: {
+                Image(systemName: symbol)
+                    .foregroundStyle(AppTheme.attention)
+            }
+            .font(.footnote)
+            .foregroundStyle(AppTheme.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(actionTitle, action: action)
-                .font(.subheadline.weight(.medium))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(AppTheme.accent)
                 .buttonStyle(.plain)
                 .formControlTarget()
                 .layoutPriority(1)
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .velaCard(cornerRadius: 14, fill: AppTheme.surface, shadow: false)
     }
 }
 
@@ -157,13 +375,14 @@ struct FeedEmptyState: View {
     let guidance: Text
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            title.font(.system(.title3, design: .serif)).foregroundStyle(AppTheme.ink)
+        VStack(alignment: .leading, spacing: 6) {
+            title.font(.title3.weight(.semibold)).foregroundStyle(AppTheme.ink)
             guidance.font(.subheadline).foregroundStyle(AppTheme.supportingText)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 10)
+        .padding(18)
+        .velaCard(cornerRadius: 18, shadow: false)
         .accessibilityElement(children: .combine)
     }
 }
@@ -314,6 +533,49 @@ enum DateDisplay {
     }
 }
 
+struct RoutineAgenda {
+    struct Entry: Identifiable {
+        let routine: T3ScheduledRoutine
+        let date: Date
+        var id: String { routine.id }
+        var clock: String {
+            let time = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: date)
+            return String(format: "%d:%02d", time.hour ?? 0, time.minute ?? 0)
+        }
+    }
+    var days: [Date: [Entry]] = [:]
+    var other: [T3ScheduledRoutine] = []
+    var paused: [T3ScheduledRoutine] = []
+    var firstID: String? { days.keys.min().flatMap { days[$0]?.first?.id } }
+
+    init(_ routines: [T3ScheduledRoutine], now: Date, calendar: Calendar = .autoupdatingCurrent) {
+        for routine in routines {
+            if routine.enabledState == false && routine.blockedByPolicy == nil {
+                paused.append(routine)
+            } else if routine.enabled, routine.blockedByPolicy == nil,
+                      routine.schedule.type != .webhook, routine.schedule.type != .unknown,
+                      let date = DateDisplay.parseISO(routine.nextRunAt), date >= now {
+                days[calendar.startOfDay(for: date), default: []].append(Entry(routine: routine, date: date))
+            } else {
+                other.append(routine)
+            }
+        }
+        for day in days.keys {
+            days[day]?.sort { $0.date < $1.date }
+        }
+    }
+
+    static func cadence(_ schedule: T3RoutineSchedule, language: VoiceLanguage) -> String {
+        switch schedule.type {
+        case .once: return language == .estonian ? "Üks kord" : "One time"
+        case .fixedTime:
+            let days = Set(schedule.weekdays ?? [])
+            return DateDisplay.weekdaySummary(days.isEmpty ? Set(0...6) : days, language: language)
+        default: return schedule.formattedSummary(language: language)
+        }
+    }
+}
+
 enum ThreadDisplay {
     static func title(for rawTitle: String?, language: VoiceLanguage = .englishUS) -> String {
         guard let raw = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
@@ -360,7 +622,10 @@ extension VoiceTurnRecord.Role {
 struct MarkdownBlockView: View {
     let text: String
 
+    enum Column: Equatable { case leading, center, trailing }
+
     enum Block: Identifiable, Equatable {
+        case table(id: Int, columns: [Column], rows: [[String]])
         case heading(id: Int, level: Int, text: String)
         case paragraph(id: Int, text: String)
         case bullet(id: Int, marker: String, text: String)
@@ -368,6 +633,7 @@ struct MarkdownBlockView: View {
 
         var id: Int {
             switch self {
+            case .table(let id, _, _): return id
             case .heading(let id, _, _): return id
             case .paragraph(let id, _): return id
             case .bullet(let id, _, _): return id
@@ -380,18 +646,29 @@ struct MarkdownBlockView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Self.parseBlocks(text)) { block in
                 switch block {
+                case .table(_, let columns, let rows):
+                    ViewThatFits(in: .horizontal) {
+                        tableGrid(columns, rows)
+                        ScrollView(.horizontal) {
+                            tableGrid(columns, rows).fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .padding(16)
+                    .velaCard(cornerRadius: 18)
+                    .padding(.vertical, 6)
+
                 case .heading(_, let level, let content):
                     Text(inlineMarkdown(content))
                         .font(level <= 2 ? .headline : .subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(AppTheme.ink)
                         .padding(.top, 4)
                         .accessibilityAddTraits(.isHeader)
 
                 case .paragraph(_, let content):
                     Text(inlineMarkdown(content))
                         .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineSpacing(3)
+                        .foregroundStyle(AppTheme.ink)
+                        .lineSpacing(3.5)
 
                 case .bullet(_, let marker, let content):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -400,8 +677,8 @@ struct MarkdownBlockView: View {
                             .foregroundStyle(AppTheme.supportingText)
                         Text(inlineMarkdown(content))
                             .font(.body)
-                            .foregroundStyle(.primary)
-                            .lineSpacing(3)
+                            .foregroundStyle(AppTheme.ink)
+                            .lineSpacing(3.5)
                     }
                     .accessibilityElement(children: .combine)
                     .padding(.leading, 4)
@@ -412,6 +689,26 @@ struct MarkdownBlockView: View {
             }
         }
         .textSelection(.enabled)
+    }
+
+    private func tableGrid(_ columns: [Column], _ rows: [[String]]) -> some View {
+        Grid(horizontalSpacing: 22, verticalSpacing: 10) {
+            ForEach(rows.indices, id: \.self) { row in
+                if row > 0 { Divider().gridCellUnsizedAxes(.horizontal) }
+                GridRow(alignment: .firstTextBaseline) {
+                    ForEach(columns.indices, id: \.self) { col in
+                        let alignment = columns[col]
+                        Text(inlineMarkdown(rows[row][col]))
+                            .font(row == 0 ? .subheadline : .body.weight(col == 0 ? .semibold : .regular))
+                            .foregroundStyle(row == 0 ? AppTheme.supportingText : AppTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: alignment == .trailing ? .trailing :
+                                    alignment == .center ? .center : .leading)
+                            .accessibilityAddTraits(row == 0 ? .isHeader : [])
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 
     private func inlineMarkdown(_ raw: String) -> AttributedString {
@@ -437,8 +734,11 @@ struct MarkdownBlockView: View {
             paragraphBuffer.removeAll()
         }
 
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            index += 1
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if trimmed.hasPrefix("```") {
                 if inCode {
@@ -466,6 +766,21 @@ struct MarkdownBlockView: View {
                 continue
             }
 
+            if index < lines.count, trimmed.contains("|"), lines[index].contains("-"),
+               let header = cells(trimmed), let rules = cells(lines[index]), header.count == rules.count,
+               let columns = tableColumns(rules) {
+                flushParagraph()
+                index += 1
+                var rows = [header]
+                while index < lines.count, let row = cells(lines[index]), row.count == columns.count {
+                    rows.append(row)
+                    index += 1
+                }
+                blocks.append(.table(id: nextId, columns: columns, rows: rows))
+                nextId += 1
+                continue
+            }
+
             if let heading = parseHeading(trimmed) {
                 flushParagraph()
                 blocks.append(.heading(id: nextId, level: heading.level, text: heading.text))
@@ -490,6 +805,47 @@ struct MarkdownBlockView: View {
         }
 
         return blocks
+    }
+
+    private static func cells(_ line: String) -> [String]? {
+        let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.contains("|"), !line.hasPrefix("```") else { return nil }
+        var result: [String] = []
+        var field = ""
+        var escaped = false
+        var inCode = false
+        for char in line {
+            if escaped {
+                if char != "|" { field.append("\\") }
+                field.append(char)
+                escaped = false
+            } else if char == "\\" {
+                escaped = true
+            } else if char == "|" && !inCode {
+                result.append(field.trimmingCharacters(in: .whitespaces))
+                field = ""
+            } else {
+                if char == "`" { inCode.toggle() }
+                field.append(char)
+            }
+        }
+        if escaped { field.append("\\") }
+        guard !result.isEmpty else { return nil }
+        if line.hasPrefix("|") { result.removeFirst() }
+        if !field.isEmpty { result.append(field.trimmingCharacters(in: .whitespaces)) }
+        return result.isEmpty ? nil : result
+    }
+
+    private static func tableColumns(_ rules: [String]) -> [Column]? {
+        var columns: [Column] = []
+        for rule in rules {
+            let left = rule.hasPrefix(":")
+            let right = rule.hasSuffix(":")
+            let dashes = rule.dropFirst(left ? 1 : 0).dropLast(right ? 1 : 0)
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            columns.append(right ? (left ? .center : .trailing) : .leading)
+        }
+        return columns
     }
 
     private static func parseHeading(_ line: String) -> (level: Int, text: String)? {
@@ -531,7 +887,7 @@ private struct CodeBlockCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language?.lowercased() ?? "code")
-                    .font(.caption.monospaced())
+                    .font(.caption.monospaced().weight(.medium))
                     .foregroundStyle(AppTheme.supportingText)
                 Spacer()
                 Button {
@@ -545,14 +901,14 @@ private struct CodeBlockCard: View {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(copied ? AppTheme.accent : AppTheme.supportingText)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(copied ? "Code copied" : "Copy code")
             }
             .padding(.horizontal, 12)
-            .background(AppTheme.subtleFill)
+            .background(AppTheme.surfaceSubtle)
 
             Divider()
                 .overlay(AppTheme.hairline)
@@ -560,16 +916,11 @@ private struct CodeBlockCard: View {
             ScrollView(.horizontal) {
                 Text(code)
                     .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(AppTheme.ink)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(AppTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(AppTheme.hairline, lineWidth: 0.5)
-        )
+        .velaCard(cornerRadius: 14, shadow: false)
     }
 }

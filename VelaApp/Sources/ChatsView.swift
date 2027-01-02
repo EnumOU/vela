@@ -139,10 +139,10 @@ struct AssistantComposerBar: View {
     var isFocused: FocusState<Bool>.Binding
     var sendPending = false
     var daybook = false
-    @Environment(\.colorScheme) private var colorScheme
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hasDraft: Bool {
         !attachments.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -192,52 +192,56 @@ struct AssistantComposerBar: View {
                 }
                 Group {
                     if hasDraft {
-                        Button("Send", systemImage: "arrow.up") {
+                        Button {
                             let outgoing = text
                             isFocused.wrappedValue = false
                             onSend(outgoing)
+                        } label: {
+                            HStack(spacing: 6) {
+                                if !typeSize.isAccessibilitySize { Text("Send") }
+                                Image(systemName: "arrow.up")
+                            }
+                            .accessibilityLabel("Send")
                         }
                         .keyboardShortcut(.return, modifiers: .command)
                     } else {
-                        Button("Voice Mode", systemImage: "waveform") {
+                        Button {
                             isFocused.wrappedValue = false
                             onVoiceTap()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "waveform")
+                                if !typeSize.isAccessibilitySize { Text("Voice") }
+                            }
+                            .accessibilityLabel("Voice Mode")
                         }
                     }
                 }
-                .buttonStyle(ComposerActionStyle())
+                .buttonStyle(EmberActionStyle(expand: false))
+                .fixedSize(horizontal: true, vertical: false)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: hasDraft)
                 .disabled(sendPending || importing)
             }
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.plain)
         .foregroundStyle(AppTheme.ink)
-        .padding(7)
-        .background(composerFill, in: RoundedRectangle(cornerRadius: 30))
+        .padding(6)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 30)
-                .strokeBorder(AppTheme.ink.opacity(borderOpacity), lineWidth: 1.25)
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(isFocused.wrappedValue ? AppTheme.accent.opacity(0.65) : AppTheme.cardBorder, lineWidth: isFocused.wrappedValue ? 1.25 : 0.85)
         }
-        .padding(.horizontal, daybook ? 16 : 20)
-        .padding(.top, 8)
-        .padding(.bottom, isFocused.wrappedValue || daybook ? 8 : 12)
+        .shadow(color: AppTheme.lightShadow, radius: 10, x: 0, y: 3)
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, isFocused.wrappedValue ? 8 : 14)
         .frame(maxWidth: 740)
         .frame(maxWidth: .infinity)
     }
 
     private var modelMenu: some View {
         ModelMenu(language: language, capabilities: capabilities, defaultLabel: defaultLabel, selection: $selection)
-    }
-
-    private var borderOpacity: Double {
-        if isFocused.wrappedValue { return 0.93 }
-        if daybook { return 0.23 }
-        return colorScheme == .dark ? 0.34 : 0.93
-    }
-
-    private var composerFill: Color {
-        if colorScheme == .dark { return AppTheme.surface }
-        return daybook ? Color.white.opacity(0.45) : AppTheme.canvas
     }
 
     private var input: some View {
@@ -249,18 +253,6 @@ struct AssistantComposerBar: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .onTapGesture { isFocused.wrappedValue = true }
-    }
-}
-
-private struct ComposerActionStyle: ButtonStyle {
-    @Environment(\.colorScheme) private var colorScheme
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(AppTheme.canvas)
-            .frame(width: 46, height: 46)
-            .background(colorScheme == .dark ? AppTheme.accent : AppTheme.ink, in: Circle())
-            .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
@@ -285,6 +277,7 @@ struct ChatThreadView: View {
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var reviewing: T3RunKey?
     @State private var nearBottom = true
     @State private var hasNewMessages = false
     @State private var loadingText: String?
@@ -364,25 +357,31 @@ struct ChatThreadView: View {
                             messageRow(msg)
                             if !msg.isAssistant, let detail,
                                let key = chat.runKey(for: msg.runId, detail: detail),
+                               !messages.contains(where: { $0.isAssistant && $0.runId == msg.runId }),
                                messages.last(where: { !$0.isAssistant && $0.runId == msg.runId })?.stableID == msg.stableID {
                                 requestStatus(key)
                             }
+                        }
+                        if let id = detail?.threadId, let thread = chat.assistantThreads.first(where: { $0.id == id }),
+                           let request = chat.daybookRequest(for: thread) {
+                            DaybookQuestion(chat: chat, request: request) { reviewing = request.key }
+                                .id(request.requestID)
                         }
                         if let review = chat.pendingReview, review.key.threadId == threadId,
                            let state = chat.runStates[review.key], !state.approvals.isEmpty {
                             ApprovalReview(state: state, defaultMode: connection.activeInstance?.defaultRuntimeMode)
                                 .padding(16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(AppTheme.subtleFill, in: RoundedRectangle(cornerRadius: 16))
+                                .velaCard(cornerRadius: 16)
                         }
                         if let outgoing = chat.pending[route] {
                             pendingRow(outgoing)
                         }
                         if let detail, let id = detail.activeRunId ?? detail.latestRunId,
-                           !messages.contains(where: { !$0.isAssistant && $0.runId == id }),
+                           !messages.contains(where: { $0.runId == id }),
                            let key = chat.runKey(for: id, detail: detail) {
                             requestStatus(key)
-                        } else if (isThreadRunning || !messages.isEmpty) &&
+                        } else if isThreadRunning &&
                                     (detail?.projectId == nil || detail?.latestRunId == nil) {
                             Label("Activity unavailable",
                                   systemImage: "info.circle").font(.footnote)
@@ -392,13 +391,16 @@ struct ChatThreadView: View {
                         .onAppear { nearBottom = true; hasNewMessages = false }
                         .onDisappear { nearBottom = false }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
                 .padding(.vertical, 16)
                 .frame(maxWidth: 740)
                 .frame(maxWidth: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: threadId.flatMap { chat.daybookRequests[$0] }) { _, request in
+                if request != nil && nearBottom { proxy.scrollTo("end", anchor: .bottom) }
+            }
             .task(id: chat.pendingReview) {
                 guard let review = chat.pendingReview, review.key.threadId == threadId else { return }
                 await chat.previewPendingReview(review)
@@ -426,6 +428,9 @@ struct ChatThreadView: View {
             }
         }
         .background(AppTheme.canvas.ignoresSafeArea())
+        .sheet(item: $reviewing) { key in
+            RunActivityView(chat: chat, connection: connection, key: key)
+        }
         .bottomControlBar {
             AssistantComposerBar(
                 language: language,
@@ -512,7 +517,7 @@ struct ChatThreadView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: task.title)
-                .font(.custom("Georgia", size: 22, relativeTo: .title3).weight(.semibold))
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(AppTheme.ink)
                 .textSelection(.enabled)
 
@@ -576,7 +581,7 @@ struct ChatThreadView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .velaCard(cornerRadius: 18)
     }
 
     private var staleDraftBanner: some View {
@@ -603,7 +608,7 @@ struct ChatThreadView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.subtleFill, in: RoundedRectangle(cornerRadius: 16))
+        .velaCard(cornerRadius: 16, fill: AppTheme.surface)
     }
 
     @ViewBuilder private var routineTaskRecoveryCard: some View {
@@ -781,9 +786,14 @@ struct ChatThreadView: View {
                        guidance: Text("Type a message or tap the waveform to talk."))
     }
 
-    private func requestStatus(_ key: T3RunKey) -> some View {
-        RunStatusButton(chat: chat, connection: connection, key: key)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+    @ViewBuilder private func requestStatus(_ key: T3RunKey) -> some View {
+        // Older hosts can omit the run ID on a reply. Avoid suggesting it failed
+        // while keeping live controls available for any known active run.
+        if chat.runStates[key]?.progress.phase != .unknown ||
+            !messages.contains(where: { $0.isAssistant && $0.runId == nil }) {
+            RunStatusButton(chat: chat, connection: connection, key: key)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 
     private func loadText(_ message: T3ThreadMessage, id: String, copy: Bool) {
@@ -816,6 +826,34 @@ struct ChatThreadView: View {
         }
     }
 
+    private func assistantHeader(_ message: T3ThreadMessage) -> some View {
+        let key = detail.flatMap { chat.runKey(for: message.runId, detail: $0) }
+        let state = key.flatMap { chat.runStates[$0] }
+        let last = messages.last { $0.isAssistant && $0.runId == message.runId }?.stableID == message.stableID
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            HStack(spacing: 8) {
+                EmberOrbView(size: 24)
+                Text(verbatim: "Vela").font(.headline).foregroundStyle(AppTheme.ink)
+            }
+            if !typeSize.isAccessibilitySize { Spacer() }
+            if last, let key, let state, state.showsReplyActivity {
+                RunStatusButton(chat: chat, connection: connection, key: key)
+            } else if let date = DateDisplay.parseISO(message.createdAt) {
+                Text(date, style: .time)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(AppTheme.supportingText)
+            }
+        }
+        .contextMenu {
+            if let key, state != nil {
+                Button("Activity", systemImage: "list.bullet") { reviewing = key }
+            }
+        }
+    }
+
     @ViewBuilder
     private func messageRow(_ msg: T3ThreadMessage) -> some View {
         let isUser = msg.role.lowercased().contains("user")
@@ -838,11 +876,15 @@ struct ChatThreadView: View {
                         Text(promptText)
                             .accessibilityLabel(Text("You, \(promptText)"))
                             .font(.body)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(AppTheme.ink)
                             .textSelection(.enabled)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .background(AppTheme.userBubble, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous))
+                            .overlay {
+                                UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
+                                    .strokeBorder(AppTheme.cardBorder, lineWidth: 0.75)
+                            }
                     }
                     expandMessage(msg, id: playbackId)
                 }
@@ -850,6 +892,7 @@ struct ChatThreadView: View {
         } else {
             let displayText = RoutineTaskExtractor.displayText(from: msg.text)
             VStack(alignment: .leading, spacing: 8) {
+                if msg.isAssistant { assistantHeader(msg) }
                 if displayText.isEmpty {
                     Text("No reply available.").foregroundStyle(AppTheme.supportingText)
                 } else {
@@ -881,17 +924,11 @@ struct ChatThreadView: View {
                         }
                         .buttonStyle(.plain)
 
-                        if let time = DateDisplay.relativeString(from: msg.createdAt, language: connection.settings.language) {
-                            if !typeSize.isAccessibilitySize { Spacer() }
-                            Text(time)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.supportingText)
-                        }
                     }
                 }
                 expandMessage(msg, id: playbackId)
             }
-            .padding(.trailing, 8)
+            .padding(.horizontal, 4)
         }
     }
 }

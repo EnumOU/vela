@@ -465,16 +465,13 @@ struct SettingsView: View {
 
         Section(header: Text("About").foregroundStyle(AppTheme.supportingText)) {
             HStack(spacing: 12) {
-                Image(decorative: "AssistantEmblem")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 40, height: 40)
+                EmberOrbView(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("Vela")
                             .font(.headline)
                         Text("v\(appVersion)")
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(AppTheme.supportingText)
                     }
                     Text("Unofficial client for T3 Code.")
@@ -483,6 +480,8 @@ struct SettingsView: View {
                 }
             }
             .padding(.vertical, 2)
+            .foregroundStyle(AppTheme.ink)
+            .listRowBackground(AppTheme.surface)
         }
 
         Section {

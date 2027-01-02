@@ -14,7 +14,8 @@ struct VoiceHomeView: View {
         self.speechEngine = controller.voice.speechEngine
     }
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var estonian: Bool { connection.settings.language == .estonian }
     @State private var showSpeechSettings = false
     @State private var showTranscriptSheet = false
 
@@ -29,35 +30,42 @@ struct VoiceHomeView: View {
         NavigationStack {
             GeometryReader { available in
                 ScrollView {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 18) {
                         if case .error(let message) = voice.state {
                             VStack(spacing: 16) {
+                                EmberOrbView(size: 80, phase: .error)
                                 Text("Voice unavailable")
-                                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                                Text(message).font(.body)
+                                    .font(.title2.bold())
+                                    .foregroundStyle(AppTheme.ink)
+                                    .accessibilityAddTraits(.isHeader)
+                                Text(message)
+                                    .font(.body)
+                                    .foregroundStyle(AppTheme.supportingText)
                                 recoveryAction
-                                Button("Type in Chat") { voice.openVoiceConversation() }
-                                    .formControlTarget()
                             }
                             .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
+                            .padding(24)
+                            .velaCard(cornerRadius: 20)
+                            .padding(.horizontal, 20)
                         } else {
                             VoiceOrbView(
                                 state: voice.state,
                                 micLevel: speechEngine.micLevel,
                                 isCapturingSpeech: speechEngine.isCapturingSpeech,
                                 hasWatchedThreads: !chat.watchedThreads.isEmpty,
-                                compact: available.size.height < 400,
+                                compact: available.size.height < 400 || typeSize.isAccessibilitySize,
                                 onTap: { voice.handleOrbTap() }
                             )
                             Text(stateTitle)
-                                .font(.custom("Georgia-Italic", size: 39, relativeTo: .largeTitle))
-                                .foregroundStyle(colorScheme == .dark ? AppTheme.accent : AppTheme.ink)
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.accent)
+                                .padding(.top, 24)
                                 .padding(.horizontal, 22)
                                 .multilineTextAlignment(.center)
                                 .accessibilityAddTraits(.isHeader)
                             secondaryArea.padding(.horizontal, 22)
                         }
+                        if typeSize.isAccessibilitySize { voiceControls }
                     }
                     .padding(.vertical)
                     .frame(maxWidth: 620, minHeight: available.size.height)
@@ -65,23 +73,25 @@ struct VoiceHomeView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .background(AppTheme.canvas.ignoresSafeArea())
+            .background { EmberBackdrop(voice: true) }
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { voice.closeVoiceMode() } label: {
-                        Label("Close Voice Mode", systemImage: "xmark").pageIcon()
+                        Label("Close Voice Mode", systemImage: "xmark").labelStyle(.iconOnly)
                     }
                     .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button { voice.openVoiceConversation() } label: {
-                        Label("Open in Chat", systemImage: "text.bubble").pageIcon()
+                        Label("Open in Chat", systemImage: "text.bubble").labelStyle(.iconOnly)
                     }
                 }
             }
-            .bottomControlBar { voiceControls }
+            .bottomControlBar {
+                if !typeSize.isAccessibilitySize { voiceControls }
+            }
             .sheet(isPresented: $showSpeechSettings, onDismiss: {
                 voice.pauseHandsFreeSession()
                 voice.statusBanner = nil
@@ -114,60 +124,84 @@ struct VoiceHomeView: View {
     }
 
     private var voiceControls: some View {
-        HStack {
-            languageMenu
-                .font(.subheadline.monospaced().weight(.medium))
-                .frame(width: 52, height: 52)
-                .overlay(Circle().strokeBorder(AppTheme.ink.opacity(0.3)))
-            Spacer()
-            Button { voice.toggleHandsFreeSession() } label: {
-                Label(voice.isSessionActive ? LocalizedStringKey("Pause listening") : LocalizedStringKey("Start listening"),
-                      systemImage: voice.isSessionActive ? "pause.fill" : "mic.fill")
-                    .labelStyle(.iconOnly)
-                    .font(.title)
-                    .foregroundStyle(AppTheme.canvas)
-                    .frame(width: 72, height: 72)
-                    .background(colorScheme == .dark ? AppTheme.accent : AppTheme.ink, in: Circle())
-            }
-            Spacer()
-            Button { showTranscriptSheet = true } label: {
-                Image(systemName: "text.alignleft")
-                    .font(.title3)
-                    .frame(width: 52, height: 52)
-                    .contentShape(Circle())
-                    .overlay(Circle().strokeBorder(AppTheme.ink.opacity(0.3)))
-                    .overlay(alignment: .topTrailing) {
-                        if !chat.watchedThreads.isEmpty {
-                            Text(chat.watchedThreads.count, format: .number)
-                                .font(.caption.monospacedDigit())
-                                .padding(4)
-                                .background(AppTheme.canvas, in: Circle())
-                        }
+        let pause = voice.isSessionActive && (voice.state != .listening || speechEngine.isCapturingSpeech)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout())
+        return VStack(spacing: 18) {
+            layout {
+                languageMenu
+                if !typeSize.isAccessibilitySize { Spacer() }
+                Button { showTranscriptSheet = true } label: {
+                    Label("Transcript", systemImage: "text.alignleft")
+                    if !chat.watchedThreads.isEmpty {
+                        Text(chat.watchedThreads.count, format: .number)
                     }
+                }
+                .accessibilityValue(Text("\(chat.watchedThreads.count) in progress"))
             }
-            .accessibilityLabel("Voice transcript")
-            .accessibilityValue(Text("\(chat.watchedThreads.count) in progress"))
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(AppTheme.supportingText)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+
+            HStack(spacing: 8) {
+                Button {
+                    if pause { voice.pauseHandsFreeSession() }
+                    else { showTranscriptSheet = true }
+                } label: {
+                    Label(pause ? LocalizedStringKey("Pause listening") : "Voice transcript",
+                          systemImage: pause ? "pause.fill" : "text.alignleft")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 50, height: 50)
+                        .contentShape(Circle())
+                }
+                if case .error = voice.state {
+                    Spacer()
+                } else {
+                    Button { voice.handleOrbTap() } label: {
+                        HStack(spacing: 7) {
+                            if voice.state == .listening && speechEngine.isCapturingSpeech {
+                                Text(verbatim: estonian ? "Saada kohe" : "Send now")
+                                Image(systemName: "arrow.up")
+                            } else if voice.state == .listening {
+                                Label("Pause", systemImage: "pause.fill")
+                            } else if voice.state == .speaking {
+                                Label(estonian ? "Katkesta" : "Interrupt", systemImage: "mic.fill")
+                            } else if voice.state == .idle {
+                                Label(estonian ? "Räägi" : "Talk", systemImage: "mic.fill")
+                            } else {
+                                Text(stateTitle)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(EmberActionStyle())
+                    .disabled(voice.state == .processing || voice.state == .transcribing)
+                }
+                Button { voice.openVoiceConversation() } label: {
+                    Label("Type in Chat", systemImage: "keyboard")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 50, height: 50)
+                        .contentShape(Circle())
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(AppTheme.ink)
+            .padding(8)
+            .background(AppTheme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(AppTheme.cardBorder))
+            .shadow(color: AppTheme.lightShadow, radius: 12, y: 3)
         }
-        .buttonStyle(.plain)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .foregroundStyle(AppTheme.ink)
-        .frame(maxWidth: 410)
-        .padding(.horizontal, 38)
-        .padding(.vertical, 16)
+        .frame(maxWidth: 430)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 14)
     }
 
     private var stateTitle: String {
         let lang = connection.settings.language
         switch voice.state {
         case .idle:
-            if !chat.watchedThreads.isEmpty {
-                return L10n.string("Working in background", language: lang)
-            }
-            return L10n.string("Tap to talk", language: lang)
+            return L10n.string("Ready", language: lang)
         case .listening:
-            if speechEngine.isCapturingSpeech {
-                return L10n.string("Listening · Tap to send", language: lang)
-            }
             return L10n.string("Listening", language: lang)
         case .transcribing:
             return L10n.string("Transcribing…", language: lang)
@@ -189,36 +223,37 @@ struct VoiceHomeView: View {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.attention)
                 Text(banner)
                     .font(.footnote)
-                    .foregroundStyle(AppTheme.supportingText)
+                    .foregroundStyle(AppTheme.ink)
                     .multilineTextAlignment(.leading)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .velaCard(cornerRadius: 14, shadow: false)
             if voice.recovery == .speechSettings { recoveryAction }
-        } else if !partial.isEmpty {
-            Text(partial)
-                .font(.body)
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
-                .lineLimit(4)
-        } else if let lastTurn {
-            Button {
-                showTranscriptSheet = true
-            } label: {
-                Text(lastTurn.text)
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.supportingText)
+        } else {
+            let caption = voice.state == .listening && !partial.isEmpty ? partial : lastTurn?.text
+            if let caption {
+                Button { showTranscriptSheet = true } label: {
+                    Text(verbatim: caption)
+                        .font(.title.weight(.medium))
+                        .tracking(-0.5)
+                        .foregroundStyle(AppTheme.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 5)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .privacySensitive()
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the transcript")
+            } else if voice.state == .idle {
+                Text(verbatim: estonian ? "Alustamiseks puuduta „Räägi“." : "Tap Talk to begin.")
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(AppTheme.ink)
                     .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the transcript")
         }
     }
 
@@ -241,7 +276,8 @@ struct VoiceHomeView: View {
                 }
             }
         } label: {
-            Text(connection.settings.language.shortCode)
+            Label(connection.settings.language.displayName, systemImage: "globe")
+            Image(systemName: "chevron.down").font(.caption)
         }
         .accessibilityLabel("Language")
         .accessibilityValue(connection.settings.language.displayName)
@@ -290,7 +326,7 @@ struct TranscriptHistoryView: View {
                                         .foregroundStyle(turn.role == .user ? AppTheme.accent : AppTheme.supportingText)
                                     if !typeSize.isAccessibilitySize { Spacer() }
                                     Text(turn.timestamp, style: .time)
-                                        .font(.caption)
+                                        .font(.caption.monospacedDigit())
                                         .foregroundStyle(AppTheme.supportingText)
                                 }
                                 Text(turn.text)

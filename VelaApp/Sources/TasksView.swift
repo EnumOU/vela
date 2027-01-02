@@ -323,7 +323,9 @@ struct TasksView: View {
 
     @State private var selectedTaskID: String?
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var showSettledTasks = false
+    @State private var selectedSection: RoutineTaskSection?
+    @State private var expandedTaskID: String?
+    @State private var collapsed = false
     @State private var archiveCandidate: RoutineTaskRecord?
     @State private var actionError: String?
     @State private var isConnecting = false
@@ -395,7 +397,6 @@ struct TasksView: View {
             } else {
                 NavigationStack {
                     rootContent
-                        .background(AppTheme.canvas.ignoresSafeArea())
                         .pageHeader { masthead }
                         .navigationDestination(item: $selectedTaskID) { taskID in
                             TaskDetailsView(controller: controller, taskID: taskID, onArchived: {
@@ -409,12 +410,18 @@ struct TasksView: View {
         .id(connection.activeInstanceId)
         .onChange(of: connection.activeInstanceId) { _, _ in
             selectedTaskID = nil
+            selectedSection = nil
+            expandedTaskID = nil
+            collapsed = false
             archiveCandidate = nil
             actionError = nil
             connectError = nil
         }
         .onChange(of: connection.workspaceEpoch) { _, _ in
             selectedTaskID = nil
+            selectedSection = nil
+            expandedTaskID = nil
+            collapsed = false
             archiveCandidate = nil
         }
         .onAppear {
@@ -440,10 +447,12 @@ struct TasksView: View {
     }
 
     private var masthead: some View {
-        EditionMasthead {
+        VelaTopBar(title: "Tasks") {
             if connection.isActiveInstanceConnected && isRefreshing {
                 ProgressView()
                     .controlSize(.small)
+                    .tint(AppTheme.accent)
+                    .padding(.trailing, 4)
                     .accessibilityLabel("Refreshing tasks")
             }
             if connection.isActiveInstanceConnected {
@@ -646,7 +655,6 @@ struct TasksView: View {
 
     private var emptyListView: some View {
         List {
-            tasksTitleHeader
             statusNotices
 
             VStack(alignment: .leading, spacing: 14) {
@@ -673,16 +681,6 @@ struct TasksView: View {
     }
 
     // MARK: - Main Tasks List
-
-    private var tasksTitleHeader: some View {
-        Text("Tasks")
-            .font(.custom("Georgia", size: 40, relativeTo: .largeTitle))
-            .tracking(-1.5)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.top, 12)
-            .listRowBackground(AppTheme.canvas)
-            .listRowSeparator(.hidden)
-    }
 
     @ViewBuilder private var statusNotices: some View {
         if let error = transientRefreshError, !isRefreshing {
@@ -725,362 +723,257 @@ struct TasksView: View {
     }
 
     private var tasksList: some View {
-        List {
-            tasksTitleHeader
+        let open = openTasks
+        let linked = inThreadTasks
+        let settled = settledTasks
+        let section = selectedSection ?? (!open.isEmpty ? .open : !linked.isEmpty ? .inThread : .settled)
+        let visible = section == .open ? open : section == .inThread ? linked : settled
+        let expanded = visible.first { $0.id == expandedTaskID } ?? visible.first
+        return List {
+            filterBar(section, counts: [open.count, linked.count, settled.count])
+                .feedRow()
             statusNotices
-
-            if !openTasks.isEmpty {
-                Section {
-                    ForEach(openTasks) { task in
-                        openRow(task)
-                    }
-                } header: {
-                    sectionHeader("Open", count: openTasks.count)
-                }
+            if visible.isEmpty {
+                Text(verbatim: language == .estonian ? "Siin pole praegu ülesandeid." : "No tasks here right now.")
+                    .foregroundStyle(AppTheme.supportingText)
+                    .padding(.vertical, 30)
+                    .feedRow()
             }
-
-            if !inThreadTasks.isEmpty {
-                Section {
-                    ForEach(inThreadTasks) { task in
-                        inThreadRow(task)
-                    }
-                } header: {
-                    sectionHeader("In Thread", count: inThreadTasks.count)
-                }
+            ForEach(visible) { task in
+                taskRow(task, expanded: !collapsed && expanded?.id == task.id)
             }
-
-            if !settledTasks.isEmpty {
-                settledHeader(count: settledTasks.count)
-                if showSettledTasks {
-                    ForEach(settledTasks) { task in
-                        settledRow(task)
-                    }
-                }
-            }
-
             deviceLocalFooter
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListHeaderHeight, 30)
         .foregroundStyle(AppTheme.ink)
-        .refreshable {
-            await controller.refreshWorkspace(silent: false)
+        .refreshable { await controller.refreshWorkspace(silent: false) }
+    }
+
+    private func filterBar(_ selected: RoutineTaskSection, counts: [Int]) -> some View {
+        let sections: [RoutineTaskSection] = [.open, .inThread, .settled]
+        let titles: [LocalizedStringKey] = ["Open", "In Thread", "Settled"]
+        return ViewThatFits(in: .horizontal) {
+            filters(selected, sections: sections, titles: titles, counts: counts, stacked: false)
+            filters(selected, sections: sections, titles: titles, counts: counts, stacked: true)
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
     }
 
-    private func sectionHeader(_ title: LocalizedStringKey, count: Int) -> some View {
-        HStack(spacing: 12) {
-            Text(title).feedHeading().layoutPriority(1)
-            headingRule
-            headingCount(count)
-                .accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(title)
-        .accessibilityValue(Text(count, format: .number))
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private var headingRule: some View {
-        Rectangle()
-            .fill(AppTheme.hairline)
-            .frame(height: 1)
-            .accessibilityHidden(true)
-    }
-
-    private func headingCount(_ count: Int) -> some View {
-        Text(verbatim: String(format: "%02d", count))
-            .font(.system(.body, design: .serif).italic())
-            .foregroundStyle(AppTheme.accent)
-            .fixedSize()
-    }
-
-    private func settledHeader(count: Int) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                showSettledTasks.toggle()
+    private func filters(_ selected: RoutineTaskSection, sections: [RoutineTaskSection],
+                         titles: [LocalizedStringKey], counts: [Int], stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                             : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            ForEach(sections.indices, id: \.self) { i in
+                let active = sections[i] == selected
+                if i > 0 && !stacked { Spacer(minLength: 0) }
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        selectedSection = sections[i]
+                        expandedTaskID = nil
+                        collapsed = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(titles[i]).font(.subheadline.weight(.semibold))
+                            .foregroundStyle(active ? AppTheme.accent : AppTheme.supportingText)
+                        Text(counts[i], format: .number)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(active ? AppTheme.onAccent : AppTheme.supportingText)
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .background(active ? AppTheme.accent : AppTheme.surfaceSubtle, in: Capsule())
+                    }
+                    .formControlTarget()
+                    .overlay(alignment: .bottom) {
+                        if active { Capsule().fill(AppTheme.accent).frame(height: 3) }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
-        } label: {
-            HStack(spacing: 12) {
-                Text("Settled").feedHeading().layoutPriority(1)
-                headingRule
-                headingCount(count).accessibilityHidden(true)
-                Image(systemName: showSettledTasks ? "chevron.down" : "chevron.forward")
-                    .font(.caption.weight(.semibold))
-            }
-            .frame(minHeight: 50)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Settled")
-        .accessibilityValue(showSettledTasks ? Text("Expanded, \(count)") : Text("Collapsed, \(count)"))
-        .accessibilityAddTraits(.isHeader)
-        .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 22))
-        .listRowSeparator(.hidden, edges: .bottom)
-        .listRowBackground(AppTheme.canvas)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(AppTheme.hairline).frame(height: 0.75)
+        }
     }
 
     private var deviceLocalFooter: some View {
-        Text("Task decisions and links to conversations stay on this device.")
+        Label("Task decisions and links to conversations stay on this device.", systemImage: "iphone")
             .font(.footnote)
             .foregroundStyle(AppTheme.supportingText)
-            .padding(.vertical, 12)
+            .padding(.vertical, 18)
+            .padding(.horizontal, 6)
             .feedRow()
     }
 
-    // MARK: - Task Rows
-
-    private func openRow(_ task: RoutineTaskRecord) -> some View {
-        let primaryAction = TasksPresentation.primaryAction(for: task, chat: chat)
-        let actionTitle = primaryAction.title(language: language)
-        let routineName = chat.routineTitle(for: task)
-        let showLastSeen = TasksPresentation.shouldShowLastSeen(
-            for: task,
-            in: routineTasks.activeReducerState,
-            now: now
-        )
-        let isSelected = usesSplitView && selectedTaskID == task.id
-
-        return HStack(alignment: .top, spacing: 10) {
+    private func taskRow(_ task: RoutineTaskRecord, expanded: Bool) -> some View {
+        let action = TasksPresentation.primaryAction(for: task, chat: chat)
+        let settled = task.section == .settled
+        let linked = task.section == .inThread
+        let source = TasksPresentation.sourceLabel(task.identity.source)
+        let status = task.linkedThreadDisplayStatus ?? .statusUnavailable
+        return VStack(alignment: .leading, spacing: 12) {
             Button {
-                selectedTaskID = task.id
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    expandedTaskID = task.id
+                    collapsed = expanded
+                }
             } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: task.title)
-                            .font(.custom("Georgia", size: 20, relativeTo: .title3))
-                            .foregroundStyle(AppTheme.ink)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        if let dueAt = task.dueAt {
-                            dueBadge(dueAt)
+                HStack(spacing: 12) {
+                    if !linked && !typeSize.isAccessibilitySize {
+                        let mail = source.lowercased().contains("mail")
+                        Image(systemName: settled ? "checkmark" : mail ? "envelope.fill" : "doc.text")
+                            .foregroundStyle(settled ? AppTheme.running : mail ? AppTheme.accent : AppTheme.supportingText)
+                            .frame(width: 40, height: 40)
+                            .background(mail ? AppTheme.accentSoft : AppTheme.surfaceSubtle, in: Circle())
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: task.title).font(.headline)
+                        if let due = task.dueAt, !settled {
+                            let overdue = due.isOverdue(at: now)
+                            let prefix = overdue ? L10n.string("Overdue", language: language)
+                                : language == .estonian ? "Tähtaeg" : "Due"
+                            Text(verbatim: "\(prefix) \(DateDisplay.taskDueDate(due, language: language))")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(overdue ? AppTheme.destructive : AppTheme.accent)
+                        }
+                        if !expanded && !linked {
+                            Text(verbatim: "\(chat.routineTitle(for: task)) · \(source)")
+                                .font(.footnote).foregroundStyle(AppTheme.supportingText)
                         }
                     }
-
-                    Text(verbatim: "\(TasksPresentation.sourceLabel(task.identity.source)) · \(routineName)")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.supportingText)
-
-                    if let summary = task.summary, !summary.isEmpty {
-                        Text(verbatim: summary)
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.supportingText)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    }
-
-                    openIndicators(task, primaryAction: primaryAction, showLastSeen: showLastSeen)
+                    Spacer(minLength: 0)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.footnote.bold()).foregroundStyle(AppTheme.supportingText)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .multilineTextAlignment(.leading)
-                .contentShape(Rectangle())
+                .formControlTarget()
             }
             .buttonStyle(.plain)
+            .accessibilityValue(Text(verbatim: expanded
+                ? (language == .estonian ? "Laiendatud" : "Expanded")
+                : (language == .estonian ? "Ahendatud" : "Collapsed")))
 
-            Button {
-                _ = chat.openRoutineTask(task)
-            } label: {
-                Image(systemName: primaryAction.systemImage)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(primaryAction == .checkDelivery ? Color.orange : AppTheme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(AppTheme.surface, in: Circle())
-                    .contentShape(Rectangle())
+            if linked {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading))
+                    : AnyLayout(HStackLayout())
+                layout {
+                    linkedStatusBadge(status: status, label: routineTasks.linkedThreadStatusLabel(for: task.identity)
+                                      ?? L10n.string("Status unavailable", language: language),
+                                      isRefreshing: routineTasks.isRefreshingLinkedThread(for: task.identity))
+                    if !expanded {
+                        if !typeSize.isAccessibilitySize { Spacer() }
+                        Button { _ = chat.openRoutineTask(task) } label: {
+                            HStack {
+                                Text(verbatim: threadActionTitle(action))
+                                Image(systemName: "chevron.forward").font(.caption.bold())
+                            }
+                            .font(.footnote.weight(.semibold)).foregroundStyle(AppTheme.accent)
+                            .formControlTarget()
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: "\(actionTitle), \(task.title)"))
+            if task.isUpdated { VelaPill("Updated", tint: AppTheme.accent, background: AppTheme.accentSoft) }
+            if task.needsSourceCheck {
+                VelaPill("Check source", systemImage: "exclamationmark.triangle",
+                         tint: AppTheme.attention, background: AppTheme.attentionSoft)
+            }
+            if action == .checkDelivery {
+                VelaPill("Delivery unconfirmed", systemImage: "exclamationmark.circle",
+                         tint: AppTheme.attention, background: AppTheme.attentionSoft)
+            } else if action == .continueDraft && !expanded {
+                VelaPill("Draft", systemImage: "pencil", tint: AppTheme.accent, background: AppTheme.accentSoft)
+            }
+            if expanded { taskBody(task, action: action, source: source) }
         }
-        .padding(.vertical, 6)
-        .listRowBackground(isSelected ? AppTheme.surface : AppTheme.canvas)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button {
-                settleTask(task)
-            } label: {
-                Label("Settle", systemImage: "checkmark.circle")
+        .padding(.horizontal, 6)
+        .padding(.vertical, expanded ? 18 : 12)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(AppTheme.hairline).frame(height: 0.75)
+        }
+        .feedRow()
+        .swipeActions(edge: .trailing, allowsFullSwipe: !settled) {
+            if settled {
+                Button("Archive", systemImage: "archivebox", role: .destructive) { requestArchive(task) }
+                Button("Reopen", systemImage: "arrow.uturn.backward") { reopenTask(task) }.tint(AppTheme.accent)
+            } else {
+                Button("Settle", systemImage: "checkmark.circle") { settleTask(task) }.tint(AppTheme.running)
             }
-            .tint(AppTheme.accent)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            Button {
-                requestArchive(task)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
+            if !settled {
+                Button("Archive", systemImage: "archivebox", role: .destructive) { requestArchive(task) }
             }
-            .tint(.red)
         }
         .contextMenu {
-            Button {
-                _ = chat.openRoutineTask(task)
-            } label: {
-                Label(actionTitle, systemImage: primaryAction.systemImage)
+            Button("Task Details", systemImage: "info.circle") { selectedTaskID = task.id }
+            if !settled || task.linkedThreadId != nil {
+                Button(threadActionTitle(action), systemImage: action.systemImage) { _ = chat.openRoutineTask(task) }
             }
-            Button {
-                selectedTaskID = task.id
-            } label: {
-                Label("Task Details", systemImage: "info.circle")
+            if settled {
+                Button("Reopen", systemImage: "arrow.uturn.backward") { reopenTask(task) }
+            } else {
+                Button("Settle", systemImage: "checkmark.circle") { settleTask(task) }
             }
-            Divider()
-            Button {
-                settleTask(task)
-            } label: {
-                Label("Settle", systemImage: "checkmark.circle")
-            }
-            Button(role: .destructive) {
-                requestArchive(task)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
+            Button("Archive", systemImage: "archivebox", role: .destructive) { requestArchive(task) }
         }
     }
 
-    @ViewBuilder
-    private func openIndicators(
-        _ task: RoutineTaskRecord,
-        primaryAction: RoutineTaskPrimaryAction,
-        showLastSeen: Bool
-    ) -> some View {
-        let hasDeliveryIssue = primaryAction == .checkDelivery
-        let hasDraft = primaryAction == .continueDraft
-        let hasLink = task.linkedThreadId != nil
-        let showAny = hasDeliveryIssue || task.isUpdated || hasDraft || task.needsSourceCheck || hasLink || showLastSeen
-
-        if showAny {
-            VStack(alignment: .leading, spacing: 4) {
-                if hasDeliveryIssue {
-                    Label("Delivery unconfirmed", systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.orange)
-                }
-                if task.isUpdated {
-                    Label("Updated", systemImage: "sparkles")
-                        .foregroundStyle(AppTheme.accent)
-                }
-                if hasDraft {
-                    Label("Draft", systemImage: "pencil")
-                        .foregroundStyle(AppTheme.accent)
-                }
-                if task.needsSourceCheck {
-                    Label("Check source", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                }
-                if hasLink {
-                    Label("Linked thread", systemImage: "bubble.left.and.bubble.right")
-                        .foregroundStyle(AppTheme.supportingText)
-                }
-                if showLastSeen {
-                    Text("Last seen · \(DateDisplay.timestamp(task.lastSeenAt, language: language))")
-                        .foregroundStyle(AppTheme.supportingText)
-                }
-            }
-            .font(.caption.weight(.medium))
+    private func threadActionTitle(_ action: RoutineTaskPrimaryAction) -> String {
+        switch action {
+        case .handleInNewThread: language == .estonian ? "Alusta vestlust" : "Start a thread"
+        case .openThread: language == .estonian ? "Ava vestlus" : "Open thread"
+        default: action.title(language: language)
         }
     }
 
-    private func dueBadge(_ dueAt: RoutineTaskDueDate) -> some View {
-        let overdue = dueAt.isOverdue(at: now)
-        let formatted = DateDisplay.taskDueDate(dueAt, language: language)
-        return Text(verbatim: overdue
-                    ? "\(L10n.string("Overdue", language: language)) · \(formatted)"
-                    : formatted)
-            .font(.caption.weight(overdue ? .semibold : .medium))
-            .foregroundStyle(overdue ? Color.red : AppTheme.supportingText)
-            .layoutPriority(1)
-    }
-
-    private func inThreadRow(_ task: RoutineTaskRecord) -> some View {
-        let status = task.linkedThreadDisplayStatus ?? .statusUnavailable
-        let statusText = routineTasks.linkedThreadStatusLabel(for: task.identity)
-            ?? L10n.string("Status unavailable", language: language)
-        let isRefreshingStatus = routineTasks.isRefreshingLinkedThread(for: task.identity)
-        let routineName = chat.routineTitle(for: task)
-        let isSelected = usesSplitView && selectedTaskID == task.id
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 10) {
-                Button {
-                    _ = chat.openRoutineTask(task)
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: task.title)
-                                .font(.custom("Georgia", size: 19, relativeTo: .title3))
-                                .foregroundStyle(AppTheme.ink)
-                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            if let dueAt = task.dueAt {
-                                dueBadge(dueAt)
-                            }
-                        }
-                        Text(verbatim: "\(TasksPresentation.sourceLabel(task.identity.source)) · \(routineName)")
-                            .font(.footnote)
-                            .foregroundStyle(AppTheme.supportingText)
-                        linkedStatusBadge(status: status, label: statusText, isRefreshing: isRefreshingStatus)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .multilineTextAlignment(.leading)
-                    .contentShape(Rectangle())
+    private func taskBody(_ task: RoutineTaskRecord, action: RoutineTaskPrimaryAction, source: String) -> some View {
+        let stacked = typeSize >= .xxLarge || usesSplitView
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(alignment: .leading, spacing: 12) {
+            if let summary = task.summary, !summary.isEmpty {
+                Text(verbatim: summary).font(.body).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Label("\(chat.routineTitle(for: task)) · \(source)", systemImage: "doc.text")
+                    .font(.subheadline)
+                Spacer()
+                Button { selectedTaskID = task.id } label: {
+                    Label("Task Details", systemImage: "ellipsis").labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Open Thread")
-
-                Button {
-                    selectedTaskID = task.id
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.title3)
-                        .foregroundStyle(AppTheme.supportingText)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "\(L10n.string("Task Details", language: language)), \(task.title)"))
             }
-
-            if status == .statusUnavailable {
-                Button {
-                    Task { _ = await routineTasks.retryLinkedThreadStatus(for: task.identity) }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isRefreshingStatus {
-                            ProgressView().controlSize(.small)
-                        }
-                        Text("Retry Status")
+            .foregroundStyle(AppTheme.supportingText)
+            if TasksPresentation.shouldShowLastSeen(for: task, in: routineTasks.activeReducerState, now: now) {
+                Text("Last seen · \(DateDisplay.timestamp(task.lastSeenAt, language: language))")
+                    .font(.caption).foregroundStyle(AppTheme.supportingText)
+            }
+            if task.section == .inThread && (task.linkedThreadDisplayStatus ?? .statusUnavailable) == .statusUnavailable {
+                Button("Retry Status") { Task { _ = await routineTasks.retryLinkedThreadStatus(for: task.identity) } }
+                    .disabled(routineTasks.isRefreshingLinkedThread(for: task.identity))
+                    .buttonStyle(.bordered)
+            }
+            layout {
+                if task.section == .settled {
+                    Button("Reopen", systemImage: "arrow.uturn.backward") { reopenTask(task) }
+                        .buttonStyle(EmberActionStyle())
+                    Button("Archive", systemImage: "archivebox") { requestArchive(task) }
+                        .buttonStyle(EmberActionStyle(primary: false, destructive: true))
+                } else {
+                    Button(threadActionTitle(action), systemImage: action == .handleInNewThread ? "bubble.left" : action.systemImage) {
+                        _ = chat.openRoutineTask(task)
                     }
-                    .font(.footnote.weight(.medium))
+                    .buttonStyle(EmberActionStyle())
+                    Button("Settle", systemImage: "checkmark") { settleTask(task) }
+                        .buttonStyle(EmberActionStyle(primary: false, expand: stacked))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .formControlTarget()
-                .disabled(isRefreshingStatus)
-            }
-        }
-        .padding(.vertical, 6)
-        .listRowBackground(isSelected ? AppTheme.surface : AppTheme.canvas)
-        .contextMenu {
-            Button {
-                _ = chat.openRoutineTask(task)
-            } label: {
-                Label("Open Thread", systemImage: "bubble.left.and.bubble.right")
-            }
-            Button {
-                selectedTaskID = task.id
-            } label: {
-                Label("Task Details", systemImage: "info.circle")
-            }
-            if status == .statusUnavailable {
-                Button {
-                    Task { _ = await routineTasks.retryLinkedThreadStatus(for: task.identity) }
-                } label: {
-                    Label("Retry Status", systemImage: "arrow.clockwise")
-                }
-            }
-            Divider()
-            Button {
-                settleTask(task)
-            } label: {
-                Label("Settle", systemImage: "checkmark.circle")
-            }
-            Button(role: .destructive) {
-                requestArchive(task)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
             }
         }
     }
@@ -1091,20 +984,24 @@ struct TasksView: View {
         label: String,
         isRefreshing: Bool
     ) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             if isRefreshing || status == .working {
                 ProgressView()
                     .controlSize(.mini)
-                    .tint(AppTheme.accent)
+                    .tint(statusColor(status))
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: statusSymbol(status))
+                    .font(.caption2.weight(.semibold))
                     .accessibilityHidden(true)
             }
             Text(verbatim: label)
         }
-        .font(.caption.weight(.medium))
+        .font(.caption.weight(.semibold))
         .foregroundStyle(statusColor(status))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(statusBackground(status), in: Capsule())
     }
 
     private func statusSymbol(_ status: RoutineTaskLinkedThreadDisplayStatus) -> String {
@@ -1121,88 +1018,22 @@ struct TasksView: View {
 
     private func statusColor(_ status: RoutineTaskLinkedThreadDisplayStatus) -> Color {
         switch status {
-        case .working, .ready: return AppTheme.accent
-        case .needsInput, .statusUnavailable: return .orange
-        case .failed: return .red
+        case .working: return AppTheme.running
+        case .ready: return AppTheme.ready
+        case .needsInput, .statusUnavailable: return AppTheme.attention
+        case .failed: return AppTheme.destructive
         case .settled: return AppTheme.settledCheck
         case .archived: return AppTheme.supportingText
         }
     }
 
-    private func settledRow(_ task: RoutineTaskRecord) -> some View {
-        let routineName = chat.routineTitle(for: task)
-        let isSelected = usesSplitView && selectedTaskID == task.id
-        let metadataLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-            : AnyLayout(HStackLayout(spacing: 8))
-
-        return Button {
-            selectedTaskID = task.id
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "checkmark")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.settledCheck)
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: task.title)
-                        .font(.system(.body, design: .serif))
-                        .foregroundStyle(AppTheme.ink.opacity(0.84))
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    metadataLayout {
-                        Text(verbatim: "\(TasksPresentation.sourceLabel(task.identity.source)) · \(routineName)")
-                        if chat.hasPendingTaskDelivery(for: task) {
-                            Label("Delivery unconfirmed", systemImage: "exclamationmark.circle")
-                        } else if task.linkedThreadId != nil {
-                            Label("Linked thread", systemImage: "bubble.left.and.bubble.right")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.supportingText)
-                }
-            }
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .multilineTextAlignment(.leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .listRowBackground(isSelected ? AppTheme.surface : AppTheme.canvas)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button {
-                requestArchive(task)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
-            .tint(.red)
-
-            Button {
-                reopenTask(task)
-            } label: {
-                Label("Reopen", systemImage: "arrow.uturn.backward")
-            }
-            .tint(.orange)
-        }
-        .contextMenu {
-            Button {
-                reopenTask(task)
-            } label: {
-                Label("Reopen", systemImage: "arrow.uturn.backward")
-            }
-            if task.linkedThreadId != nil {
-                Button {
-                    _ = chat.openRoutineTask(task)
-                } label: {
-                    Label("Open Thread", systemImage: "bubble.left.and.bubble.right")
-                }
-            }
-            Divider()
-            Button(role: .destructive) {
-                requestArchive(task)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
+    private func statusBackground(_ status: RoutineTaskLinkedThreadDisplayStatus) -> Color {
+        switch status {
+        case .working: return AppTheme.runningSoft
+        case .ready: return AppTheme.readySoft
+        case .needsInput, .statusUnavailable: return AppTheme.attentionSoft
+        case .failed: return AppTheme.destructiveSoft
+        case .settled, .archived: return AppTheme.surfaceSubtle
         }
     }
 
@@ -1340,7 +1171,7 @@ struct TaskDetailsView: View {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: task.title)
-                        .font(.custom("Georgia", size: 22, relativeTo: .title3).weight(.semibold))
+                        .font(.title3.weight(.semibold))
                         .foregroundStyle(AppTheme.ink)
                         .textSelection(.enabled)
 

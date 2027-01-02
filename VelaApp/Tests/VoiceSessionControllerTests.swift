@@ -57,6 +57,75 @@ final class DisplayFormattingTests: XCTestCase {
         XCTAssertNil(DateDisplay.relativeString(from: nil, language: .estonian))
     }
 
+    func testRoutineAgendaOrdersUpcomingAndSeparatesNonClockTriggers() throws {
+        let now = try Date("2026-07-14T06:00:00Z", strategy: .iso8601)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        func row(_ id: String, _ date: String?, _ kind: T3RoutineSchedule.Kind = .fixedTime,
+                 enabled: Bool = true, blocked: Bool = false) -> T3ScheduledRoutine {
+            T3ScheduledRoutine(id: id, title: id, prompt: nil, enabled: enabled, schedule: .init(type: kind),
+                               nextRunAt: date, blockedByPolicy: blocked ? "Unavailable" : nil)
+        }
+        let first = "2026-07-14T09:30:00Z"
+        let agenda = RoutineAgenda([
+            row("tomorrow", "2026-07-15T10:00:00Z"),
+            row("late", "2026-07-14T11:00:00Z"),
+            row("paused", first, enabled: false),
+            row("webhook", first, .webhook),
+            row("blocked", first, blocked: true),
+            row("missing", nil),
+            row("first", first, .once)
+        ], now: now, calendar: calendar)
+        XCTAssertEqual(agenda.firstID, "first")
+        XCTAssertEqual(agenda.days.keys.sorted().flatMap { agenda.days[$0]!.map(\.id) },
+                       ["first", "late", "tomorrow"])
+        XCTAssertEqual(agenda.other.map(\.id), ["webhook", "blocked", "missing"])
+        XCTAssertEqual(agenda.paused.map(\.id), ["paused"])
+        XCTAssertEqual(RoutineAgenda.cadence(.init(type: .fixedTime), language: .englishUS), "Every day")
+        XCTAssertEqual(RoutineAgenda.cadence(.init(type: .once), language: .estonian), "Üks kord")
+        XCTAssertEqual(RoutineAgenda.cadence(.init(type: .interval, everyMs: 1_800_000), language: .englishUS),
+                       "Every 30 min")
+    }
+
+    func testReplyDisclosuresHideUnknownCompletionButPreserveActionableRuns() {
+        let key = T3RunKey(serverID: UUID(), projectId: "p", threadId: "t", runId: "r")
+        var state = RunState(key: key)
+        state.update(status: "completed", questions: [], requests: nil, work: nil)
+        XCTAssertEqual(state.progress.phase, .unknown)
+        XCTAssertFalse(state.showsReplyActivity)
+        state.update(status: "waiting", questions: ["q"], requests: 1, work: nil)
+        XCTAssertTrue(state.showsReplyActivity)
+        state.update(status: "failed", questions: [], requests: nil, work: nil)
+        XCTAssertTrue(state.showsReplyActivity)
+    }
+
+    @MainActor func testPipeTableWithInlineMarkupAndSurroundingText() {
+        let source = #"""
+        Options
+        | Train | Stops | Fare |
+        | :--- | :---: | ---: |
+        **A** | 0 | €24
+        | B \| C | | `x|y` |
+        End
+        """#
+        XCTAssertEqual(MarkdownBlockView.parseBlocks(source), [
+            .paragraph(id: 0, text: "Options"),
+            .table(id: 1, columns: [.leading, .center, .trailing], rows: [
+                ["Train", "Stops", "Fare"], ["**A**", "0", "€24"], ["B | C", "", "`x|y`"]
+            ]),
+            .paragraph(id: 2, text: "End")
+        ])
+    }
+
+    @MainActor func testMalformedTablesAndFencedPipesRemainIntact() {
+        for text in ["A | B\n--- | x", "A | B\n--- | --- | ---", "a | b\n---"] {
+            XCTAssertEqual(MarkdownBlockView.parseBlocks(text), [.paragraph(id: 0, text: text)])
+        }
+        let code = "A | B\n--- | ---\n1 | 2"
+        XCTAssertEqual(MarkdownBlockView.parseBlocks("```\n\(code)\n```"),
+                       [.codeBlock(id: 0, language: nil, code: code)])
+    }
+
     func testFeedPreviewSeparatesMarkdownBlocksAndKeepsLinkText() {
         let markdown = "## Plans\nMeet at the [park](https://example.org).\n- Pack **lunch**.\n- Bring water."
         XCTAssertEqual(FeedPreview.text(markdown), "Plans Meet at the park. Pack lunch. Bring water.")

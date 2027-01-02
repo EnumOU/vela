@@ -17,7 +17,7 @@ struct MainTabView: View {
 
         TabView(selection: $controller.selectedTab) {
             ChatFeedView(controller: controller, showSettings: showSettings)
-                .tabItem { Label("Chat", systemImage: "text.bubble") }
+                .tabItem { Label("Today", systemImage: "text.bubble") }
                 .badge(controller.chat.actionableCount)
                 .tag(AssistantTab.chat)
 

@@ -34,7 +34,7 @@ struct SetupGuide: View {
                     .padding(.bottom, 32)
                     .frame(maxWidth: .infinity)
                 }
-                .background(AppTheme.canvas.ignoresSafeArea())
+                .background { EmberBackdrop() }
                 .navigationTitle("Connect T3 Code")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -75,13 +75,16 @@ struct SetupGuide: View {
     }
 
     private var header: some View {
-        VStack(spacing: 12) {
-            EditionLandscape()
-                .frame(maxWidth: 275)
+        VStack(spacing: 14) {
+            EmberOrbView(size: 64)
+                .padding(.top, 16)
             Text("Welcome to Vela")
-                .font(.system(.largeTitle, design: .serif)).foregroundStyle(AppTheme.ink)
+                .font(.largeTitle.weight(.bold))
+                .tracking(-0.5)
+                .foregroundStyle(AppTheme.ink)
                 .accessibilityAddTraits(.isHeader)
             Text("Connect Vela to your T3 Code server and workspace.")
+                .font(.body)
                 .foregroundStyle(AppTheme.supportingText)
         }
         .multilineTextAlignment(.center).frame(maxWidth: .infinity)
@@ -135,7 +138,8 @@ struct SetupGuide: View {
             }
         }
         .labeledContentStyle(DetailValueStyle())
-        .padding().background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .padding(18)
+        .velaCard(cornerRadius: 20)
     }
 
     private func action(_ title: LocalizedStringKey, run: @escaping () -> Void) -> some View {

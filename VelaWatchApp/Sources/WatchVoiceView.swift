@@ -47,7 +47,6 @@ struct WatchVoiceView: View {
             WatchVelaOrb(
                 state: controller.state,
                 micLevel: audioEngine.micLevel,
-                accent: accent,
                 compact: compact,
                 onTap: { controller.handleOrbTap() }
             )
@@ -99,7 +98,9 @@ struct WatchVoiceView: View {
                 }
 
                 if controller.messages.isEmpty {
-                    Text("No messages yet. Tap the waveform on the voice page to speak.")
+                    Text(verbatim: controller.language == .estonian
+                             ? "Sõnumeid veel pole. Rääkimiseks puuduta häälekuval kera."
+                             : "No messages yet. Tap the orb on the voice page to speak.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -206,7 +207,7 @@ struct WatchVoiceView: View {
 
     private var captionColor: Color {
         if case .error = controller.state {
-            return .red
+            return Color(red: 1, green: 0.71, blue: 0.69)
         }
         return .primary
     }
@@ -215,47 +216,8 @@ struct WatchVoiceView: View {
 private struct WatchVelaOrb: View {
     let state: WatchAssistantState
     let micLevel: Float
-    let accent: Color
     let compact: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isLuminanceReduced) private var isDimmed
-    private var pauseMotion: Bool { reduceMotion || isDimmed }
     let onTap: () -> Void
-
-    private var ringColor: Color {
-        switch state {
-        case .idle: return Color.white.opacity(0.24)
-        case .listening, .speaking: return accent
-        case .sending, .working: return Color.white.opacity(0.8)
-        case .error: return .red
-        }
-    }
-
-    private var fillColor: Color {
-        switch state {
-        case .idle: return Color.white.opacity(0.08)
-        case .listening: return accent.opacity(0.18)
-        case .speaking: return accent.opacity(0.24)
-        case .sending, .working: return Color.white.opacity(0.10)
-        case .error: return Color.red.opacity(0.16)
-        }
-    }
-
-    private var barColor: Color {
-        switch state {
-        case .idle: return Color.white.opacity(0.82)
-        case .listening, .speaking: return accent
-        case .sending, .working: return Color.white.opacity(0.94)
-        case .error: return .red
-        }
-    }
-
-    private var showAmbientGlow: Bool {
-        switch state {
-        case .listening, .sending, .working, .speaking: return true
-        case .idle, .error: return false
-        }
-    }
 
     private var orbPhase: VoiceOrbPhase {
         switch state {
@@ -268,62 +230,10 @@ private struct WatchVelaOrb: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: pauseMotion || !showAmbientGlow)) { timeline in
-            let t = pauseMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-            let level = pauseMotion ? 0 : Double(micLevel)
-            let phase = orbPhase
-            let scale = CGFloat(VoiceOrbWaveform.haloScale(for: phase, time: t, micLevel: level, style: .watch))
-            let outerScale = CGFloat(VoiceOrbWaveform.outerRingScale(for: phase, time: t, micLevel: level, style: .watch))
-            let heights = VoiceOrbWaveform.barHeights(for: phase, time: t, micLevel: level, style: .watch)
-
-            Button(action: onTap) {
-                ZStack {
-                    if showAmbientGlow && !isDimmed {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [ringColor.opacity(0.22), ringColor.opacity(0.0)],
-                                    center: .center,
-                                    startRadius: 28,
-                                    endRadius: 64
-                                )
-                            )
-                            .frame(width: 128, height: 128)
-                            .scaleEffect(scale)
-                    }
-
-                    Circle()
-                        .strokeBorder(ringColor.opacity(state == .idle ? 0.35 : 0.45), lineWidth: 1)
-                        .frame(width: 100, height: 100)
-                        .scaleEffect(outerScale)
-
-                    Circle()
-                        .fill(fillColor)
-                        .frame(width: 86, height: 86)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(ringColor.opacity(state == .idle ? 0.5 : 0.85), lineWidth: 1.4)
-                        )
-
-                    waveformBars(heights: heights)
-                }
-                .frame(width: 128, height: 128)
-                .scaleEffect(compact ? 0.65 : 0.9)
-                .frame(width: compact ? 84 : 116, height: compact ? 84 : 116)
+        Button(action: onTap) {
+            EmberOrbView(size: compact ? 76 : 102, phase: orbPhase, micLevel: micLevel)
                 .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
         }
-    }
-
-    private func waveformBars(heights: [Double]) -> some View {
-        HStack(spacing: 5) {
-            ForEach(heights.indices, id: \.self) { idx in
-                Capsule(style: .continuous)
-                    .fill(barColor)
-                    .frame(width: 4.5, height: CGFloat(heights[idx]))
-            }
-        }
-        .animation(pauseMotion ? nil : .spring(response: 0.16, dampingFraction: 0.78), value: micLevel)
+        .buttonStyle(.plain)
     }
 }
